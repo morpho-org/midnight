@@ -69,6 +69,19 @@ The callback only works on markets whose loan token is the asset; on other marke
 A whitelisted liquidator can also receive the seized tokens directly and redeem them later.
 A market can list up to 128 tokens, each with its own LLTV, so lenders diversify across tokens through markets rather than through pooled claims.
 
+### `ReceivableRepayer`
+
+Repays a borrower's debt by withdrawing and redeeming their receivable collateral inside Midnight's repay callback.
+The collateral token's asset must match the market's loan token, its rate must be nonzero, and it must hold enough cash.
+Only the collateral index is read from callback data; collateral is always withdrawn from the borrower being repaid.
+
+The borrower first calls `midnight.setIsAuthorized(repayer, true, borrower)`, then calls
+`midnight.repay(market, units, borrower, repayer, abi.encode(collateralIndex))`.
+The repayer withdraws the collateral amount rounded up at the current rate, redeems it, approves Midnight for exactly
+`units` loan tokens, and returns any excess assets to the borrower.
+Non-whitelisted repayers redeem inside the token's receiver hook; whitelisted repayers redeem after withdrawal.
+The receiver hook only accepts the expected token during a repayment.
+
 ### `ReceivableTokenFactory`
 
 Deploys `ReceivableToken`s with `CREATE2` from a caller-provided salt, and records them in `isReceivableToken`.
