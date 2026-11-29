@@ -35,3 +35,7 @@ Do not report:
 Allowed differences:
 - CI or foundry.toml settings where the difference is explained by a comment above, or that follow from what the repo contains (like no Certora, different solc versions, compiler settings, Makefile needs, etc.).
 - `certora/Makefile` layouts.
+
+## Licences
+
+`Midnight.sol`, `BlueBuyCallback.sol`, `BlueBuyCallbackFactory.sol`, and `BlueFallbackRolling.sol` are under BUSL-1.1 (see [LICENSE](./LICENSE)). All other files authored for this repository are under MIT (see [LICENSE-MIT](./LICENSE-MIT)).
