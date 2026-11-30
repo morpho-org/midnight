@@ -25,9 +25,9 @@ interface IReceivableToken is IERC20, ILiquidateCallback, IRepayCallback {
     event Constructor(address indexed midnight, address indexed asset, address whitelister, address signer, string name, string symbol, uint8 decimals, bytes32 root);
     event Whitelist(address indexed account);
     event Mint(address indexed account, uint256 amount, uint256 reported);
-    event Redeem(address indexed caller, address indexed receiver, uint256 amount);
-    event RedeemSeized(address indexed caller, bytes32 indexed id, address indexed borrower, uint256 amount, uint256 repaidUnits);
-    event RedeemRepaid(bytes32 indexed id, address indexed onBehalf, uint256 units);
+    event Redeem(address indexed caller, address indexed receiver, uint256 tokens, uint256 assets);
+    event RedeemSeized(address indexed caller, bytes32 indexed id, address indexed borrower, uint256 tokens, uint256 repaidUnits, uint256 assets);
+    event RedeemRepaid(bytes32 indexed id, address indexed onBehalf, uint256 units, uint256 tokens);
 
     /// STORAGE GETTERS ///
     function midnight() external view returns (address);

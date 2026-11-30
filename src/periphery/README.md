@@ -49,7 +49,8 @@ Calldata is limited to 1,000,000 bytes.
 ### `ReceivableToken`
 
 An ERC-20 claim on receipts paid to the token contract that can be used as collateral on Midnight.
-Each token redeems for one unit of the asset on a first-come, first-served basis while the contract holds enough receipts.
+After a single settlement, holders redeem a pro-rata share of the assets held, rounded down and capped at one asset unit per token.
+To share a shortfall across all claims, mint them before the first redemption. Redeeming before settlement can burn tokens for no assets.
 
 Accounts mint up to the allowances in a single Merkle report, whose root is fixed at deployment.
 Excess receipts can only be withdrawn by minting within the remaining allowances and redeeming.
@@ -57,8 +58,8 @@ Only whitelisted accounts can receive nonzero transfers. Midnight and the token 
 The immutable whitelister can permanently whitelist an account with `whitelist(account)`, which emits `Whitelist` on every successful call.
 A successful `mint` permanently whitelists the caller and emits `Whitelist` only when first recording the caller.
 
-On markets whose loan token is the asset, borrowers can authorize the token to redeem collateral during repayment.
-Liquidators on those markets can use the token as both receiver and callback to redeem seized tokens without holding them.
+On markets whose loan token is the asset, borrowers can authorize the token to redeem enough collateral to cover repayment, rounding up the tokens burned.
+Liquidators can use the token as both receiver and callback if the seized tokens redeem for enough assets to cover the repayment.
 
 ### `ReceivableTokenFactory`
 
