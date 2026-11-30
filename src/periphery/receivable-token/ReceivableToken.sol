@@ -64,7 +64,7 @@ import {
 ///
 /// TRUST
 /// @dev Holders trust `signer` to attest to the report, `whitelister` to whitelist other holders, and the payers to pay
-/// the receivables. The factory does not verify the deployment parameters.
+/// the receivables. The factory only checks that the signer is nonzero.
 /// @dev Factory registration guarantees the token's implementation, not the identity of its chosen signer.
 contract ReceivableToken is IReceivableToken {
     /// STORAGE ///

@@ -3,6 +3,7 @@
 pragma solidity >=0.5.0;
 
 interface IReceivableTokenFactory {
+    /// ERRORS ///
     error InvalidSigner();
 
     // forgefmt: disable-start
