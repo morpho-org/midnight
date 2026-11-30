@@ -48,35 +48,24 @@ Calldata is limited to 1,000,000 bytes.
 
 ### `ReceivableToken`
 
-A claim on the receipts paid to the token contract, meant to be used as collateral on Midnight.
+An ERC-20 claim on receipts paid to the token contract that can be used as collateral on Midnight.
+Each token redeems for one unit of the asset on a first-come, first-served basis while the contract holds enough receipts.
 
-Receipts are paid in the asset directly to the token contract, by plain transfers.
-Each token is redeemable for one unit of the asset as long as the contract holds it.
-Redemptions are first come, first served: if the receipts fall short, the last holders to redeem bear the shortfall.
+Accounts mint up to the allowances in a single Merkle report, whose root is fixed at deployment.
+Excess receipts can only be withdrawn by minting within the remaining allowances and redeeming.
+Only whitelisted accounts can receive nonzero transfers. Midnight and the token contract are always whitelisted.
+The immutable owner can permanently whitelist an account with `whitelist(account)`, which emits `Whitelist` on every successful call.
+A successful `mint` permanently whitelists the caller and emits `Whitelist` only when first recording the caller.
 
-The token's immutable Merkle root commits to a single report of minting allowances (OpenZeppelin `StandardMerkleTree` layout with `(account, reported)` leaves, see `MerkleProofLib` in `receivable-token/libraries`). Each account can mint up to its cumulative allowance, `reported`.
-Excess receipts can only be extracted by minting within the remaining fixed allowances and redeeming. Receipts beyond the total allowances cannot be withdrawn.
-
-Midnight and the token itself are always whitelisted. The owner can whitelist other accounts with `whitelist(account)`. Accounts that successfully call `mint` are also whitelisted.
-Whitelisting is permanent. Only whitelisted accounts can receive tokens; zero-value transfers to any account succeed, so a liquidation that only realizes bad debt works with any receiver.
-Midnight is always whitelisted, so nothing can freeze the tokens supplied as collateral on it.
-
-Minters can sell the tokens, or supply them as collateral on any market listing them and sell debt against them.
-The debt is repaid either by the borrower, typically with a repay callback that withdraws and redeems the collateral once the receipts are in, or by a liquidator after maturity.
-Liquidations stay permissionless through the token's liquidate callback: a liquidator calls `liquidate` with the token as `receiver` and `callback`, and `onLiquidate` burns the seized tokens, approves Midnight for the repaid units and sends the rest of the seized amount, in assets, to the liquidator, who never holds the token.
-With an oracle valuing the token at one unit of the asset, the repaid units never exceed the seized tokens, since the liquidation incentive is at least 1, so the liquidator needs no capital. The liquidation reverts if the repaid units exceed the seized tokens, which can happen once the oracle values the token above one unit of the asset, or if the token lacks the cash.
-The callback only works on markets whose loan token is the asset; on other markets, only whitelisted accounts can receive seized tokens.
-A whitelisted liquidator can also receive the seized tokens directly and redeem them later.
-A market can list up to 128 tokens, each with its own LLTV, so lenders diversify across tokens through markets rather than through pooled claims.
+On markets whose loan token is the asset, borrowers can authorize the token to redeem collateral during repayment.
+Liquidators on those markets can use the token as both receiver and callback to redeem seized tokens without holding them.
 
 ### `ReceivableTokenFactory`
 
-Deploys `ReceivableToken`s with `CREATE2` from EIP-712 signed parameters, and records them in `isReceivableToken`.
-The factory is deployed with Midnight's address and passes it to every token it deploys, so Midnight is always whitelisted on them.
-Anyone can call `createReceivableToken` with a valid `signer` signature over `(owner, asset, name, symbol, root, nonce)` bound to `(chainId, factory)`.
-The factory enforces one sequential nonce per signer (`nonces[signer]`), derives the `CREATE2` salt from `(signer, nonce)`, and stores `signer` as an immutable on the deployed token.
-
-Holders verify `factory.isReceivableToken(token)` before trusting `token.signer()` or `token.midnight()`, and trust `signer`, `owner` (who can add holders directly with `whitelist(account)`), and the payers of the receivables.
+Deploys `ReceivableToken`s with `CREATE2` from EIP-712 signed parameters and records them in `isReceivableToken`.
+Each token uses the factory's Midnight address, with `signer`, `owner`, and the Merkle root fixed at deployment.
+The factory verifies a `signer` signature over `(owner, asset, name, symbol, root, nonce)` bound to `(chainId, factory)`, enforces sequential `nonces[signer]`, and derives the `CREATE2` salt from `(signer, nonce)`.
+Verifiers should check `isReceivableToken(token)` before trusting `token.signer()` or `token.midnight()`.
 
 ## Libraries
 
