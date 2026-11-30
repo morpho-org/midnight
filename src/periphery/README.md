@@ -51,7 +51,8 @@ Calldata is limited to 1,000,000 bytes.
 An ERC-20 claim on receipts paid to the token contract that can be used as collateral on Midnight.
 Each token redeems for one unit of the asset on a first-come, first-served basis while the contract holds enough receipts.
 
-The signer sets a nonzero Merkle root once after deployment. Until then, minting and the repayment and liquidation callbacks revert.
+Anyone can submit a nonzero Merkle root once after deployment with the signer's EIP-712 signature over `SetRoot(bytes32 root)`, bound to the chain ID and token address.
+Until then, minting and the repayment and liquidation callbacks revert.
 Afterward, accounts can mint up to their allowances in that report.
 Excess receipts can only be withdrawn by minting within the remaining allowances and redeeming.
 Only whitelisted accounts can receive nonzero transfers. Midnight and the token contract are always whitelisted.
@@ -63,11 +64,10 @@ Liquidators on those markets can use the token as both receiver and callback to 
 
 ### `ReceivableTokenFactory`
 
-Deploys `ReceivableToken`s with `CREATE2` from EIP-712 signed parameters and records them in `isReceivableToken`.
+Anyone can deploy `ReceivableToken`s with `CREATE2`; the factory records them in `isReceivableToken`.
 Each token uses the factory's Midnight address, with `signer` and `whitelister` fixed at deployment.
-The factory verifies a `signer` signature over `(whitelister, asset, name, symbol, nonce)` bound to `(chainId, factory)`, enforces sequential `nonces[signer]`, and derives the `CREATE2` salt from `(signer, nonce)`.
-The address is independent of the report, so it can be reserved before the report is known.
-Verifiers should check `isReceivableToken(token)` before trusting `token.signer()` or `token.midnight()`.
+The factory derives the `CREATE2` salt as `keccak256(abi.encode(caller, salt))` from the caller and their chosen salt. The address depends on that salt and the constructor arguments, not the report.
+Verifiers should check that both `isReceivableToken(token)` and the token's chosen signer match their expectations. Registration alone does not attest to the signer or report.
 
 ## Libraries
 

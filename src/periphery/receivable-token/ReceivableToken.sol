@@ -8,7 +8,12 @@ import {SafeTransferLib} from "../../libraries/SafeTransferLib.sol";
 import {ERC20Lib} from "../libraries/ERC20Lib.sol";
 import {IERC20} from "./interfaces/IERC20.sol";
 import {MerkleProofLib} from "./libraries/MerkleProofLib.sol";
-import {IReceivableToken} from "./interfaces/IReceivableToken.sol";
+import {
+    IReceivableToken,
+    Signature,
+    SET_ROOT_TYPEHASH,
+    EIP712_DOMAIN_TYPEHASH
+} from "./interfaces/IReceivableToken.sol";
 
 /// @dev Claims on the receipts paid to this contract, meant to be used as collateral on Midnight.
 ///
@@ -17,9 +22,9 @@ import {IReceivableToken} from "./interfaces/IReceivableToken.sol";
 /// unit of the asset as long as the contract holds it.
 ///
 /// REPORT
-/// @dev The signer sets `root` once after deployment. It commits to a report of `(account, reported)` leaves, where
-/// `reported` is the cumulative amount that `account` may mint. Excess receipts can only be extracted by minting
-/// within the fixed allowances and redeeming.
+/// @dev Anyone can set `root` once with the signer's signature. It commits to a report of `(account, reported)`
+/// leaves, where `reported` is the cumulative amount that `account` may mint. Excess receipts can only be extracted
+/// by minting within the fixed allowances and redeeming.
 ///
 /// REDEMPTIONS
 /// @dev Tokens redeem one for one, first come, first served: if the receipts fall short, the last holders to redeem
@@ -58,9 +63,9 @@ import {IReceivableToken} from "./interfaces/IReceivableToken.sol";
 /// @dev A partial repayment reverts if withdrawing the redeemed collateral leaves the position unhealthy.
 ///
 /// TRUST
-/// @dev Holders trust `signer` to set the report, `whitelister` to whitelist other holders, and the payers to pay
-/// the receivables. The factory verifies the signer over all deployment parameters.
-/// @dev `midnight` and `signer` are only guaranteed for tokens registered in `ReceivableTokenFactory.isReceivableToken`.
+/// @dev Holders trust `signer` to attest to the report, `whitelister` to whitelist other holders, and the payers to pay
+/// the receivables. The factory does not verify the deployment parameters.
+/// @dev Factory registration guarantees the token's implementation, not the identity of its chosen signer.
 contract ReceivableToken is IReceivableToken {
     /// STORAGE ///
     address public immutable midnight;
@@ -99,14 +104,21 @@ contract ReceivableToken is IReceivableToken {
         emit Constructor(_midnight, _asset, _whitelister, _signer, _name, _symbol, decimals);
     }
 
-    /// SIGNER FUNCTION ///
+    /// REPORT FUNCTION ///
 
-    function setRoot(bytes32 newRoot) external {
-        require(msg.sender == signer, NotSigner());
+    function setRoot(bytes32 newRoot, Signature calldata signature) external {
         require(root == bytes32(0), RootAlreadySet());
         require(newRoot != bytes32(0), InvalidRoot());
+
+        bytes32 hashStruct = keccak256(abi.encode(SET_ROOT_TYPEHASH, newRoot));
+        bytes32 domainSeparator = keccak256(abi.encode(EIP712_DOMAIN_TYPEHASH, block.chainid, address(this)));
+        bytes32 digest = keccak256(bytes.concat("\x19\x01", domainSeparator, hashStruct));
+        // forge-lint: disable-next-item(ecrecover) signature malleability cannot change the root or allow a second call.
+        address recovered = ecrecover(digest, signature.v, signature.r, signature.s);
+        require(recovered != address(0) && recovered == signer, InvalidSignature());
+
         root = newRoot;
-        emit SetRoot(newRoot);
+        emit SetRoot(newRoot, msg.sender);
     }
 
     /// WHITELISTER FUNCTION ///

@@ -3,27 +3,20 @@
 pragma solidity 0.8.34;
 
 import {ReceivableToken} from "./ReceivableToken.sol";
-import {
-    IReceivableTokenFactory,
-    Signature,
-    CREATE_RECEIVABLE_TOKEN_TYPEHASH,
-    EIP712_DOMAIN_TYPEHASH
-} from "./interfaces/IReceivableTokenFactory.sol";
+import {IReceivableTokenFactory} from "./interfaces/IReceivableTokenFactory.sol";
 
-/// @dev Deploys `ReceivableToken`s from EIP-712 signed parameters with per-signer sequential nonces.
-/// @dev If block.chainid changes (hard fork), the EIP-712 domain separator changes and previously signed deployments are no longer valid.
+/// @dev Deploys `ReceivableToken`s with caller-scoped CREATE2 salts.
 contract ReceivableTokenFactory is IReceivableTokenFactory {
     address public immutable midnight;
 
     mapping(address account => bool) public isReceivableToken;
-    mapping(address signer => uint256) public nonces;
 
     constructor(address _midnight) {
         midnight = _midnight;
         emit Constructor(_midnight);
     }
 
-    /// @dev Verifies an EIP-712 signature from `signer`, consumes `nonces[signer]`, and deploys a `ReceivableToken`.
+    /// @dev Namespaces `salt` by caller so another account cannot reserve the same address.
     /// @dev Returns the address of the deployed ReceivableToken.
     function createReceivableToken(
         address signer,
@@ -31,33 +24,14 @@ contract ReceivableTokenFactory is IReceivableTokenFactory {
         address asset,
         string memory name,
         string memory symbol,
-        uint256 nonce,
-        Signature calldata signature
+        bytes32 salt
     ) external returns (address) {
-        require(nonce == nonces[signer]++, InvalidNonce());
-
-        bytes32 hashStruct = keccak256(
-            abi.encode(
-                CREATE_RECEIVABLE_TOKEN_TYPEHASH,
-                whitelister,
-                asset,
-                keccak256(bytes(name)),
-                keccak256(bytes(symbol)),
-                nonce
-            )
-        );
-        bytes32 domainSeparator = keccak256(abi.encode(EIP712_DOMAIN_TYPEHASH, block.chainid, address(this)));
-        bytes32 digest = keccak256(bytes.concat("\x19\x01", domainSeparator, hashStruct));
-        // forge-lint: disable-next-item(ecrecover) malleability is ok thanks to the nonce.
-        address recovered = ecrecover(digest, signature.v, signature.r, signature.s);
-        require(recovered != address(0) && recovered == signer, InvalidSignature());
-
-        bytes32 salt = keccak256(abi.encode(signer, nonce));
+        bytes32 callerSalt = keccak256(abi.encode(msg.sender, salt));
         address newReceivableToken =
-            address(new ReceivableToken{salt: salt}(midnight, asset, whitelister, signer, name, symbol));
+            address(new ReceivableToken{salt: callerSalt}(midnight, asset, whitelister, signer, name, symbol));
 
         isReceivableToken[newReceivableToken] = true;
-        emit CreateReceivableToken(signer, asset, newReceivableToken, whitelister, name, symbol, nonce, msg.sender);
+        emit CreateReceivableToken(signer, asset, newReceivableToken, whitelister, name, symbol, salt, msg.sender);
 
         return newReceivableToken;
     }

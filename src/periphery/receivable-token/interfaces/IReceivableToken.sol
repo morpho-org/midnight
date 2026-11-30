@@ -5,6 +5,18 @@ pragma solidity >=0.5.0;
 import {IERC20} from "./IERC20.sol";
 import {ILiquidateCallback, IRepayCallback} from "../../../interfaces/ICallbacks.sol";
 
+struct Signature {
+    uint8 v;
+    bytes32 r;
+    bytes32 s;
+}
+
+/// @dev keccak256("SetRoot(bytes32 root)").
+bytes32 constant SET_ROOT_TYPEHASH = 0x714cfb69e8eec1a92a00c11f237b2370ec7ac67be1271cfe6b58a71e90ddee8f;
+
+/// @dev keccak256("EIP712Domain(uint256 chainId,address verifyingContract)").
+bytes32 constant EIP712_DOMAIN_TYPEHASH = 0x47e79534a245952e8b16893a336b85a3d9ea9fa8c573f3d803afb92a79469218;
+
 interface IReceivableToken is IERC20, ILiquidateCallback, IRepayCallback {
     /// ERRORS ///
     error ExceedsReceivables();
@@ -15,8 +27,8 @@ interface IReceivableToken is IERC20, ILiquidateCallback, IRepayCallback {
     error InvalidProof();
     error InvalidRepayment();
     error InvalidRoot();
+    error InvalidSignature();
     error NotMidnight();
-    error NotSigner();
     error NotWhitelisted();
     error NotWhitelister();
     error RootAlreadySet();
@@ -27,7 +39,7 @@ interface IReceivableToken is IERC20, ILiquidateCallback, IRepayCallback {
     event Transfer(address indexed from, address indexed to, uint256 value);
     event Approval(address indexed owner, address indexed spender, uint256 value);
     event Constructor(address indexed midnight, address indexed asset, address whitelister, address signer, string name, string symbol, uint8 decimals);
-    event SetRoot(bytes32 root);
+    event SetRoot(bytes32 root, address indexed caller);
     event Whitelist(address indexed account);
     event Mint(address indexed account, uint256 amount, uint256 reported);
     event Redeem(address indexed caller, address indexed receiver, uint256 amount);
@@ -52,7 +64,7 @@ interface IReceivableToken is IERC20, ILiquidateCallback, IRepayCallback {
     function cash() external view returns (uint256);
 
     /// FUNCTIONS ///
-    function setRoot(bytes32 newRoot) external;
+    function setRoot(bytes32 newRoot, Signature memory signature) external;
     function whitelist(address account) external;
     function mint(uint256 amount, uint256 reported, bytes32[] memory proof) external;
     function redeem(uint256 amount, address receiver) external;
