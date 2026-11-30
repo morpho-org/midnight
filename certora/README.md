@@ -28,7 +28,8 @@ Global invariants on positions, markets and accounting.
 - [`MarketNotReadBeforeCreated.spec`](specs/MarketNotReadBeforeCreated.spec) checks that no code path reads a non-empty market or position field before the market is created (its `tickSpacing` is still zero).
 - [`NetCredit.spec`](specs/NetCredit.spec) checks the net credit of a position, its up-to-date credit minus its pending continuous fee.
   Only `withdraw`, `take` and `liquidate` can change it, `withdraw` can only decrease it and leaves other positions untouched, and a `take` moves only the buyer's and the seller's.
-  When the buyer-side callback is nonzero, a net credit increase in `take` requires `onBuy` on that callback with the credited user as buyer; the callback need not be the buyer's address.
+  When the buyer-side callback is nonzero, a net credit increase in `take` implies that `take` called `onBuy` on that callback, passing the credited user as `buyer`.
+  The callback is any contract the buyer chose, not necessarily the buyer itself.
   When the buyer-side callback is zero, `take` skips `onBuy`, so a net credit increase need not come with an `onBuy` call.
   `liquidate` can only decrease it, and leaves every position untouched as long as it realizes no bad debt on that position's market.
   It also checks that the pending fee is zero once a position has been accrued at or after maturity.
