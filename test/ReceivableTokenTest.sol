@@ -200,6 +200,11 @@ contract ReceivableTokenTest is BaseTest {
         assertEq(creation.data, abi.encode(minter, "Fresh", "FRS", salt, stranger), "data");
     }
 
+    function testCreateReceivableTokenRejectsZeroSigner() public {
+        vm.expectRevert(IReceivableTokenFactory.InvalidSigner.selector);
+        factory.createReceivableToken(address(0), minter, address(loanToken), "Fresh", "FRS", bytes32(0));
+    }
+
     function testTransferFromAllowance(uint256 amount) public {
         amount = bound(amount, 0, REPORTED);
         _mint(REPORTED);

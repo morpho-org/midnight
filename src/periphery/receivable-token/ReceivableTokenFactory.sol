@@ -26,6 +26,7 @@ contract ReceivableTokenFactory is IReceivableTokenFactory {
         string memory symbol,
         bytes32 salt
     ) external returns (address) {
+        require(signer != address(0), InvalidSigner());
         bytes32 callerSalt = keccak256(abi.encode(msg.sender, salt));
         address newReceivableToken =
             address(new ReceivableToken{salt: callerSalt}(midnight, asset, whitelister, signer, name, symbol));

@@ -65,7 +65,7 @@ Liquidators on those markets can use the token as both receiver and callback to 
 ### `ReceivableTokenFactory`
 
 Anyone can deploy `ReceivableToken`s with `CREATE2`; the factory records them in `isReceivableToken`.
-Each token uses the factory's Midnight address, with `signer` and `whitelister` fixed at deployment.
+Each token uses the factory's Midnight address, with a nonzero `signer` and a `whitelister` fixed at deployment.
 The factory derives the `CREATE2` salt as `keccak256(abi.encode(caller, salt))` from the caller and their chosen salt. The address depends on that salt and the constructor arguments, not the report.
 Verifiers should check that both `isReceivableToken(token)` and the token's chosen signer match their expectations. Registration alone does not attest to the signer or report.
 
