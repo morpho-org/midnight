@@ -17,9 +17,9 @@ import {IReceivableToken} from "./interfaces/IReceivableToken.sol";
 /// unit of the asset as long as the contract holds it.
 ///
 /// REPORT
-/// @dev The immutable `root` commits to a report of `(account, reported)` leaves, where `reported` is the cumulative
-/// amount that `account` may mint. Excess receipts can only be extracted by minting within the fixed allowances
-/// and redeeming.
+/// @dev The signer sets `root` once after deployment. It commits to a report of `(account, reported)` leaves, where
+/// `reported` is the cumulative amount that `account` may mint. Excess receipts can only be extracted by minting
+/// within the fixed allowances and redeeming.
 ///
 /// REDEMPTIONS
 /// @dev Tokens redeem one for one, first come, first served: if the receipts fall short, the last holders to redeem
@@ -58,8 +58,8 @@ import {IReceivableToken} from "./interfaces/IReceivableToken.sol";
 /// @dev A partial repayment reverts if withdrawing the redeemed collateral leaves the position unhealthy.
 ///
 /// TRUST
-/// @dev The report fixes who may mint and how much. Holders trust `signer` (verified by the factory over all
-/// deployment parameters), `whitelister` to whitelist other holders, and the payers to pay the receivables.
+/// @dev Holders trust `signer` to set the report, `whitelister` to whitelist other holders, and the payers to pay
+/// the receivables. The factory verifies the signer over all deployment parameters.
 /// @dev `midnight` and `signer` are only guaranteed for tokens registered in `ReceivableTokenFactory.isReceivableToken`.
 contract ReceivableToken is IReceivableToken {
     /// STORAGE ///
@@ -68,8 +68,8 @@ contract ReceivableToken is IReceivableToken {
     address public immutable whitelister;
     address public immutable signer;
     uint8 public immutable decimals;
-    bytes32 public immutable root;
 
+    bytes32 public root;
     string public name;
     string public symbol;
     mapping(address account => bool) internal _isWhitelisted;
@@ -87,18 +87,26 @@ contract ReceivableToken is IReceivableToken {
         address _whitelister,
         address _signer,
         string memory _name,
-        string memory _symbol,
-        bytes32 _root
+        string memory _symbol
     ) {
         midnight = _midnight;
         asset = _asset;
         whitelister = _whitelister;
         signer = _signer;
         decimals = IERC20(_asset).decimals();
-        root = _root;
         name = _name;
         symbol = _symbol;
-        emit Constructor(_midnight, _asset, _whitelister, _signer, _name, _symbol, decimals, _root);
+        emit Constructor(_midnight, _asset, _whitelister, _signer, _name, _symbol, decimals);
+    }
+
+    /// SIGNER FUNCTION ///
+
+    function setRoot(bytes32 newRoot) external {
+        require(msg.sender == signer, NotSigner());
+        require(root == bytes32(0), RootAlreadySet());
+        require(newRoot != bytes32(0), InvalidRoot());
+        root = newRoot;
+        emit SetRoot(newRoot);
     }
 
     /// WHITELISTER FUNCTION ///
@@ -115,6 +123,7 @@ contract ReceivableToken is IReceivableToken {
     /// @dev Mints `amount` tokens to the caller, within its allowance under the report, and whitelists the caller.
     /// @dev `reported` and `proof` must match `root` for the leaf (caller, reported).
     function mint(uint256 amount, uint256 reported, bytes32[] memory proof) external {
+        require(root != bytes32(0), RootNotSet());
         bytes32 leaf = MerkleProofLib.leaf(msg.sender, reported);
         require(MerkleProofLib.verify(proof, root, leaf), InvalidProof());
         uint256 newMinted = minted[msg.sender] + amount;
@@ -159,6 +168,7 @@ contract ReceivableToken is IReceivableToken {
         uint256
     ) external returns (bytes32) {
         require(msg.sender == midnight, NotMidnight());
+        require(root != bytes32(0), RootNotSet());
         require(receiver == address(this), InvalidLiquidation());
         require(market.collateralParams[collateralIndex].token == address(this), InvalidLiquidation());
         require(market.loanToken == asset, InvalidLiquidation());
@@ -182,6 +192,7 @@ contract ReceivableToken is IReceivableToken {
         returns (bytes32)
     {
         require(msg.sender == midnight, NotMidnight());
+        require(root != bytes32(0), RootNotSet());
         uint256 collateralIndex = abi.decode(data, (uint256));
         require(market.collateralParams[collateralIndex].token == address(this), InvalidRepayment());
         require(market.loanToken == asset, InvalidRepayment());

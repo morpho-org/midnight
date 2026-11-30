@@ -31,7 +31,6 @@ contract ReceivableTokenFactory is IReceivableTokenFactory {
         address asset,
         string memory name,
         string memory symbol,
-        bytes32 root,
         uint256 nonce,
         Signature calldata signature
     ) external returns (address) {
@@ -44,7 +43,6 @@ contract ReceivableTokenFactory is IReceivableTokenFactory {
                 asset,
                 keccak256(bytes(name)),
                 keccak256(bytes(symbol)),
-                root,
                 nonce
             )
         );
@@ -56,12 +54,10 @@ contract ReceivableTokenFactory is IReceivableTokenFactory {
 
         bytes32 salt = keccak256(abi.encode(signer, nonce));
         address newReceivableToken =
-            address(new ReceivableToken{salt: salt}(midnight, asset, whitelister, signer, name, symbol, root));
+            address(new ReceivableToken{salt: salt}(midnight, asset, whitelister, signer, name, symbol));
 
         isReceivableToken[newReceivableToken] = true;
-        emit CreateReceivableToken(
-            signer, asset, newReceivableToken, whitelister, name, symbol, root, nonce, msg.sender
-        );
+        emit CreateReceivableToken(signer, asset, newReceivableToken, whitelister, name, symbol, nonce, msg.sender);
 
         return newReceivableToken;
     }
