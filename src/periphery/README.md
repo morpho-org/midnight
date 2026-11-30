@@ -77,6 +77,7 @@ Anyone creates a token with `createReceivableToken`, picking its owner, asset, n
 
 Holders trust a token's owner, who determines who may mint how much and who can hold tokens at all through its reports, and the payers of the receivables.
 
+<<<<<<< HEAD
 ### `WhitelistEnterGate`
 
 An enter gate that restricts which accounts can increase their credit or debt in a Midnight market.
@@ -92,6 +93,8 @@ A side can be made open at deployment, letting any account enter on that side (f
 Deploys a deterministic `WhitelistEnterGate` using `CREATE2` with a salt derived from the caller and a caller-provided pre-salt.
 The factory records gates in `isWhitelistEnterGate`.
 
+=======
+>>>>>>> b35f5385aefd7506d544103311ae617a004c90c3
 ## Libraries
 
 ### `TakeAmountsLib`
