@@ -62,8 +62,10 @@ Liquidators on those markets can use the token as both receiver and callback to 
 
 ### `ReceivableTokenFactory`
 
-Deploys `ReceivableToken`s with `CREATE2` using a caller-provided salt and records them in `isReceivableToken`.
-Each token uses the factory's Midnight address. The caller sets the token's immutable owner and Merkle root at deployment.
+Deploys `ReceivableToken`s with `CREATE2` from EIP-712 signed parameters and records them in `isReceivableToken`.
+Each token uses the factory's Midnight address, with `signer`, `owner`, and the Merkle root fixed at deployment.
+The factory verifies a `signer` signature over `(owner, asset, name, symbol, root, nonce)` bound to `(chainId, factory)`, enforces sequential `nonces[signer]`, and derives the `CREATE2` salt from `(signer, nonce)`.
+Verifiers should check `isReceivableToken(token)` before trusting `token.signer()` or `token.midnight()`.
 
 ## Libraries
 
