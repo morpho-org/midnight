@@ -9,6 +9,7 @@ import {UtilsLib} from "../src/libraries/UtilsLib.sol";
 import {SafeTransferLib} from "../src/libraries/SafeTransferLib.sol";
 import {ERC20Lib} from "../src/periphery/libraries/ERC20Lib.sol";
 import {BaseTest, LLTV, LIQUIDATION_CURSOR} from "./BaseTest.sol";
+import {ReceivableToken} from "../src/periphery/receivable-token/ReceivableToken.sol";
 import {IERC20} from "../src/periphery/receivable-token/interfaces/IERC20.sol";
 import {MerkleProofLib} from "../src/periphery/receivable-token/libraries/MerkleProofLib.sol";
 import {
@@ -284,6 +285,14 @@ contract ReceivableTokenTest is BaseTest {
         vm.prank(stranger);
         address created =
             factory.createReceivableToken(signer, stranger, address(loanToken), "Fresh", "FRS", root, 1, nextSig);
+        bytes32 salt = keccak256(abi.encode(signer, uint256(1)));
+        bytes32 initCodeHash = keccak256(
+            bytes.concat(
+                type(ReceivableToken).creationCode,
+                abi.encode(address(midnight), address(loanToken), stranger, signer, "Fresh", "FRS", root)
+            )
+        );
+        assertEq(created, vm.computeCreate2Address(salt, initCodeHash, address(factory)), "predicted address");
         assertTrue(factory.isReceivableToken(created), "fresh registered");
         assertEq(IReceivableToken(created).owner(), stranger, "fresh owner");
         assertEq(IReceivableToken(created).signer(), signer, "fresh signer");
