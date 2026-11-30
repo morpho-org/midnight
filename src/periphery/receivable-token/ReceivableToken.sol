@@ -7,11 +7,10 @@ import {IMidnight, Market} from "../../interfaces/IMidnight.sol";
 import {SafeTransferLib} from "../../libraries/SafeTransferLib.sol";
 import {ERC20Lib} from "../libraries/ERC20Lib.sol";
 import {IERC20} from "./interfaces/IERC20.sol";
-import {MerkleProofLib} from "./libraries/MerkleProofLib.sol";
 import {
     IReceivableToken,
     Signature,
-    SET_ROOT_TYPEHASH,
+    SET_MINT_ALLOWANCES_TYPEHASH,
     EIP712_DOMAIN_TYPEHASH
 } from "./interfaces/IReceivableToken.sol";
 
@@ -22,9 +21,8 @@ import {
 /// unit of the asset as long as the contract holds it.
 ///
 /// REPORT
-/// @dev Anyone can set `root` once with the signer's signature. It commits to a report of `(account, reported)`
-/// leaves, where `reported` is the cumulative amount that `account` may mint. Excess receipts can only be extracted
-/// by minting within the fixed allowances and redeeming.
+/// @dev Anyone can set the mint allowances once with the signer's signature over the accounts and amounts.
+/// Excess receipts can only be extracted by minting within the remaining allowances and redeeming.
 ///
 /// REDEMPTIONS
 /// @dev Tokens redeem one for one, first come, first served: if the receipts fall short, the last holders to redeem
@@ -67,6 +65,11 @@ import {
 /// the receivables. The factory only checks that the signer is nonzero.
 /// @dev Factory registration guarantees the token's implementation, not the identity of its chosen signer.
 contract ReceivableToken is IReceivableToken {
+    struct MintAllowance {
+        uint256 remaining;
+        bool isIncluded;
+    }
+
     /// STORAGE ///
     address public immutable midnight;
     address public immutable asset;
@@ -74,15 +77,14 @@ contract ReceivableToken is IReceivableToken {
     address public immutable signer;
     uint8 public immutable decimals;
 
-    bytes32 public root;
+    bool public mintAllowancesSet;
     string public name;
     string public symbol;
     mapping(address account => bool) internal _isWhitelisted;
     uint256 public totalSupply;
     mapping(address account => uint256) public balanceOf;
     mapping(address owner => mapping(address spender => uint256)) public allowance;
-    /// @dev Total tokens minted by the account.
-    mapping(address account => uint256) public minted;
+    mapping(address account => MintAllowance) internal _mintAllowances;
 
     /// CONSTRUCTOR ///
 
@@ -106,19 +108,34 @@ contract ReceivableToken is IReceivableToken {
 
     /// REPORT FUNCTION ///
 
-    function setRoot(bytes32 newRoot, Signature calldata signature) external {
-        require(root == bytes32(0), RootAlreadySet());
-        require(newRoot != bytes32(0), InvalidRoot());
+    function setMintAllowances(address[] calldata accounts, uint256[] calldata amounts, Signature calldata signature)
+        external
+    {
+        require(!mintAllowancesSet, MintAllowancesAlreadySet());
+        require(accounts.length == amounts.length, MintAllowanceLengthMismatch());
+        require(accounts.length != 0, EmptyMintAllowances());
 
-        bytes32 hashStruct = keccak256(abi.encode(SET_ROOT_TYPEHASH, newRoot));
+        bytes32 hashStruct = keccak256(
+            abi.encode(
+                SET_MINT_ALLOWANCES_TYPEHASH,
+                keccak256(abi.encodePacked(accounts)),
+                keccak256(abi.encodePacked(amounts))
+            )
+        );
         bytes32 domainSeparator = keccak256(abi.encode(EIP712_DOMAIN_TYPEHASH, block.chainid, address(this)));
         bytes32 digest = keccak256(bytes.concat("\x19\x01", domainSeparator, hashStruct));
-        // forge-lint: disable-next-item(ecrecover) signature malleability cannot change the root or allow a second call.
+        // forge-lint: disable-next-item(ecrecover) signature malleability cannot change the allowances or allow a second call.
         address recovered = ecrecover(digest, signature.v, signature.r, signature.s);
         require(recovered != address(0) && recovered == signer, InvalidSignature());
 
-        root = newRoot;
-        emit SetRoot(newRoot, msg.sender);
+        for (uint256 i; i < accounts.length; ++i) {
+            MintAllowance storage mintAllowance = _mintAllowances[accounts[i]];
+            require(!mintAllowance.isIncluded, DuplicateMintAllowanceAccount());
+            mintAllowance.remaining = amounts[i];
+            mintAllowance.isIncluded = true;
+        }
+        mintAllowancesSet = true;
+        emit SetMintAllowances(msg.sender, accounts, amounts);
     }
 
     /// WHITELISTER FUNCTION ///
@@ -133,20 +150,17 @@ contract ReceivableToken is IReceivableToken {
     /// MINTER FUNCTIONS ///
 
     /// @dev Mints `amount` tokens to the caller, within its allowance under the report, and whitelists the caller.
-    /// @dev `reported` and `proof` must match `root` for the leaf (caller, reported).
-    function mint(uint256 amount, uint256 reported, bytes32[] memory proof) external {
-        require(root != bytes32(0), RootNotSet());
-        bytes32 leaf = MerkleProofLib.leaf(msg.sender, reported);
-        require(MerkleProofLib.verify(proof, root, leaf), InvalidProof());
-        uint256 newMinted = minted[msg.sender] + amount;
-        require(newMinted <= reported, ExceedsReceivables());
-        minted[msg.sender] = newMinted;
+    function mint(uint256 amount) external {
+        require(mintAllowancesSet, MintAllowancesNotSet());
+        MintAllowance storage mintAllowance = _mintAllowances[msg.sender];
+        require(mintAllowance.isIncluded && amount <= mintAllowance.remaining, ExceedsReceivables());
+        mintAllowance.remaining -= amount;
 
         if (!_isWhitelisted[msg.sender]) {
             _isWhitelisted[msg.sender] = true;
             emit Whitelist(msg.sender);
         }
-        emit Mint(msg.sender, amount, reported);
+        emit Mint(msg.sender, amount);
 
         _credit(msg.sender, amount);
         emit Transfer(address(0), msg.sender, amount);
@@ -180,7 +194,7 @@ contract ReceivableToken is IReceivableToken {
         uint256
     ) external returns (bytes32) {
         require(msg.sender == midnight, NotMidnight());
-        require(root != bytes32(0), RootNotSet());
+        require(mintAllowancesSet, MintAllowancesNotSet());
         require(receiver == address(this), InvalidLiquidation());
         require(market.collateralParams[collateralIndex].token == address(this), InvalidLiquidation());
         require(market.loanToken == asset, InvalidLiquidation());
@@ -204,7 +218,7 @@ contract ReceivableToken is IReceivableToken {
         returns (bytes32)
     {
         require(msg.sender == midnight, NotMidnight());
-        require(root != bytes32(0), RootNotSet());
+        require(mintAllowancesSet, MintAllowancesNotSet());
         uint256 collateralIndex = abi.decode(data, (uint256));
         require(market.collateralParams[collateralIndex].token == address(this), InvalidRepayment());
         require(market.loanToken == asset, InvalidRepayment());
@@ -220,6 +234,10 @@ contract ReceivableToken is IReceivableToken {
     }
 
     /// VIEW FUNCTIONS ///
+
+    function remainingMintAllowance(address account) external view returns (uint256) {
+        return _mintAllowances[account].remaining;
+    }
 
     /// @dev Midnight and this contract are always whitelisted; other accounts are whitelisted via `whitelist` or `mint`.
     function isWhitelisted(address account) public view returns (bool) {
