@@ -119,7 +119,10 @@ contract ReceivableToken is IReceivableToken {
         require(newMinted <= reported, ExceedsReceivables());
         minted[rootId][msg.sender] = newMinted;
 
-        _whitelist(msg.sender);
+        if (!_isWhitelisted[msg.sender]) {
+            _isWhitelisted[msg.sender] = true;
+            emit Whitelist(msg.sender);
+        }
         emit Mint(rootId, msg.sender, amount, reported);
 
         _credit(msg.sender, amount);
@@ -205,13 +208,6 @@ contract ReceivableToken is IReceivableToken {
     }
 
     /// HELPERS ///
-
-    function _whitelist(address account) internal {
-        if (!_isWhitelisted[account]) {
-            _isWhitelisted[account] = true;
-            emit Whitelist(account);
-        }
-    }
 
     function _transfer(address from, address to, uint256 amount) internal {
         _debit(from, amount);
