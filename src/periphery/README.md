@@ -58,6 +58,7 @@ Any account with an allowance `mint`s tokens, up to `reported` under a report, w
 The owner allocates the receipts expected by the token between accounts this way, and receipts in excess of the outstanding tokens are extracted the same way, by minting within one's allowance and redeeming.
 
 Midnight and the token itself are always whitelisted. The owner can whitelist other accounts with `whitelist(account)`. Accounts that successfully call `mint` are also whitelisted.
+Every successful `whitelist(account)` call emits `Whitelist`. Minting emits it only when first recording the caller in the whitelist.
 Whitelisting is permanent: leaving an account out of a later report does not remove it. Only whitelisted accounts can receive tokens; zero-value transfers to any account succeed, so a liquidation that only realizes bad debt works with any receiver.
 Midnight is always whitelisted, so nothing can freeze the tokens supplied as collateral on it.
 

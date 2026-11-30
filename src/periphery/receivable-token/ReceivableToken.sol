@@ -101,10 +101,11 @@ contract ReceivableToken is IReceivableToken {
         emit SetRoot(rootId, newRoot);
     }
 
-    /// @dev Whitelists `account` permanently.
+    /// @dev Whitelists `account` permanently. Emits `Whitelist` even if the account is already whitelisted.
     function whitelist(address account) external {
         require(msg.sender == owner, NotOwner());
-        _whitelist(account);
+        _isWhitelisted[account] = true;
+        emit Whitelist(account);
     }
 
     /// MINTER FUNCTIONS ///

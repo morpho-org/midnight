@@ -374,6 +374,14 @@ contract ReceivableTokenTest is BaseTest {
         assertFalse(token.isWhitelisted(stranger), "stranger not whitelisted");
     }
 
+    function testWhitelistEmitsForAlreadyWhitelistedAccount() public {
+        assertTrue(token.isWhitelisted(lender), "already whitelisted");
+        vm.expectEmit(address(token));
+        emit IReceivableToken.Whitelist(lender);
+        vm.prank(minter);
+        token.whitelist(lender);
+    }
+
     function testMintWhitelists() public {
         assertFalse(token.isWhitelisted(minter), "not whitelisted");
         vm.expectEmit(address(token));
@@ -388,6 +396,18 @@ contract ReceivableTokenTest is BaseTest {
         for (uint256 i; i < logs.length; ++i) {
             assertTrue(logs[i].topics[0] != IReceivableToken.Whitelist.selector, "no second Whitelist");
         }
+    }
+
+    function testMintDoesNotEmitWhitelistForExplicitlyWhitelistedAccount() public {
+        assertTrue(token.isWhitelisted(lender), "already whitelisted");
+        vm.recordLogs();
+        vm.prank(lender);
+        token.mint(ROOT_A, 1, LENDER_REPORTED, lenderProof);
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        for (uint256 i; i < logs.length; ++i) {
+            assertTrue(logs[i].topics[0] != IReceivableToken.Whitelist.selector, "no Whitelist");
+        }
+        assertEq(token.balanceOf(lender), 1, "minted balance");
     }
 
     function testWhitelistingIsPermanent() public {
