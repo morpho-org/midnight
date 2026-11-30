@@ -20,11 +20,37 @@ import {
 import {IReceivableToken} from "../src/periphery/receivable-token/interfaces/IReceivableToken.sol";
 import {Vm} from "../lib/forge-std/src/Vm.sol";
 
+interface IAssetTransferReceiver {
+    function onAssetTransfer() external;
+}
+
+contract AssetWithTransferHook {
+    uint8 public constant decimals = 18;
+    mapping(address account => uint256) public balanceOf;
+    mapping(address owner => mapping(address spender => uint256)) public allowance;
+
+    function mint(address account, uint256 amount) external {
+        balanceOf[account] += amount;
+    }
+
+    function approve(address spender, uint256 amount) external returns (bool) {
+        allowance[msg.sender][spender] = amount;
+        return true;
+    }
+
+    function transfer(address receiver, uint256 amount) external returns (bool) {
+        balanceOf[msg.sender] -= amount;
+        balanceOf[receiver] += amount;
+        if (receiver.code.length != 0) IAssetTransferReceiver(receiver).onAssetTransfer();
+        return true;
+    }
+}
+
 bytes constant CREATE_RECEIVABLE_TOKEN_TYPE =
     "CreateReceivableToken(address whitelister,address asset,string name,string symbol,bytes32 root,uint256 nonce)";
 bytes constant EIP712_DOMAIN_TYPE = "EIP712Domain(uint256 chainId,address verifyingContract)";
 
-contract ReceivableTokenTest is BaseTest {
+contract ReceivableTokenTest is BaseTest, IAssetTransferReceiver {
     using UtilsLib for uint256;
 
     uint256 internal constant REPORTED = 1_000e18;
@@ -48,6 +74,8 @@ contract ReceivableTokenTest is BaseTest {
     bytes32[] internal otherProof; // otherMinter on otherToken (single leaf, empty proof).
     bytes32[] internal lenderProof; // lender on token.
     uint256 internal maturity;
+    IReceivableToken internal payoutToken;
+    bool internal payoutHookCalled;
 
     function setUp() public override {
         super.setUp();
@@ -839,6 +867,35 @@ contract ReceivableTokenTest is BaseTest {
         assertEq(loanToken.balanceOf(stranger), assets - units, "liquidator profit");
         assertEq(token.totalSupply(), collateral - seized, "supply");
         assertEq(token.cash(), collateral - 1 - assets, "cash");
+    }
+
+    function testRedeemBlockedDuringLiquidationPayout() public {
+        AssetWithTransferHook hookedAsset = new AssetWithTransferHook();
+        bytes32 root = MerkleProofLib.leaf(minter, 100);
+        payoutToken =
+            IReceivableToken(_createToken(signer, signerKey, minter, address(hookedAsset), "Hooked", "HOOK", root));
+        vm.startPrank(minter);
+        payoutToken.mint(100, 100, new bytes32[](0));
+        payoutToken.transfer(address(payoutToken), 80);
+        vm.stopPrank();
+        hookedAsset.mint(address(payoutToken), 50);
+
+        Market memory market = _market(LLTV);
+        market.collateralParams[0].token = address(payoutToken);
+        market.loanToken = address(hookedAsset);
+        vm.prank(address(midnight));
+        payoutToken.onLiquidate(address(this), toId(market), market, 0, 80, 30, minter, address(payoutToken), "", 0);
+
+        assertTrue(payoutHookCalled, "payout hook executed");
+        assertEq(hookedAsset.balanceOf(address(this)), 10, "liquidator payout");
+        payoutToken.redeem(0, stranger);
+    }
+
+    function onAssetTransfer() external {
+        assertEq(msg.sender, payoutToken.asset(), "hook sender");
+        payoutHookCalled = true;
+        vm.expectRevert(IReceivableToken.Reentrancy.selector);
+        payoutToken.redeem(0, stranger);
     }
 
     function testNonWhitelistedLiquidatorCannotKeepCollateral() public {
