@@ -26,7 +26,7 @@ import {IReceivableToken} from "./interfaces/IReceivableToken.sol";
 /// bear the shortfall.
 ///
 /// HOLDERS
-/// @dev Whitelisted accounts are Midnight, this contract, accounts the owner whitelists via `whitelist`, and
+/// @dev Whitelisted accounts are Midnight, this contract, accounts the whitelister adds via `whitelist`, and
 /// accounts that successfully call `mint`. Whitelisting is permanent.
 /// @dev Only whitelisted accounts can receive tokens. Zero-value transfers to any account succeed, so a liquidation
 /// that only realizes bad debt works with any receiver.
@@ -53,19 +53,19 @@ import {IReceivableToken} from "./interfaces/IReceivableToken.sol";
 /// or positions with debt after maturity, subject to Midnight's liquidation lock and the market's liquidator gate.
 /// @dev The borrower first authorizes this contract on Midnight, then calls repay with this contract as `callback`
 /// and the ABI-encoded collateral index as data. onRepay withdraws and burns the borrower's tokens and approves
-/// Midnight for the repaid units. No owner whitelisting is needed. The callback only works on markets whose loan
+/// Midnight for the repaid units. No explicit whitelisting is needed. The callback only works on markets whose loan
 /// token is the asset and reverts if the contract does not hold enough cash.
 /// @dev A partial repayment reverts if withdrawing the redeemed collateral leaves the position unhealthy.
 ///
 /// TRUST
 /// @dev The report fixes who may mint and how much. Holders trust `signer` (verified by the factory over all
-/// deployment parameters), `owner` to whitelist other holders, and the payers to pay the receivables.
+/// deployment parameters), `whitelister` to whitelist other holders, and the payers to pay the receivables.
 /// @dev `midnight` and `signer` are only guaranteed for tokens registered in `ReceivableTokenFactory.isReceivableToken`.
 contract ReceivableToken is IReceivableToken {
     /// STORAGE ///
     address public immutable midnight;
     address public immutable asset;
-    address public immutable owner;
+    address public immutable whitelister;
     address public immutable signer;
     uint8 public immutable decimals;
     bytes32 public immutable root;
@@ -84,7 +84,7 @@ contract ReceivableToken is IReceivableToken {
     constructor(
         address _midnight,
         address _asset,
-        address _owner,
+        address _whitelister,
         address _signer,
         string memory _name,
         string memory _symbol,
@@ -92,20 +92,20 @@ contract ReceivableToken is IReceivableToken {
     ) {
         midnight = _midnight;
         asset = _asset;
-        owner = _owner;
+        whitelister = _whitelister;
         signer = _signer;
         decimals = IERC20(_asset).decimals();
         root = _root;
         name = _name;
         symbol = _symbol;
-        emit Constructor(_midnight, _asset, _owner, _signer, _name, _symbol, decimals, _root);
+        emit Constructor(_midnight, _asset, _whitelister, _signer, _name, _symbol, decimals, _root);
     }
 
-    /// OWNER FUNCTION ///
+    /// WHITELISTER FUNCTION ///
 
     /// @dev Whitelists `account` permanently. Emits `Whitelist` even if the account is already whitelisted.
     function whitelist(address account) external {
-        require(msg.sender == owner, NotOwner());
+        require(msg.sender == whitelister, NotWhitelister());
         _isWhitelisted[account] = true;
         emit Whitelist(account);
     }
