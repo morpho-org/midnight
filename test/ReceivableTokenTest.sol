@@ -369,6 +369,20 @@ contract ReceivableTokenTest is BaseTest {
         assertFalse(token.isWhitelisted(stranger), "stranger not whitelisted");
     }
 
+    function testWhitelistEmitsForAlreadyWhitelistedAccount() public {
+        _mint(1);
+        assertTrue(token.isWhitelisted(lender), "already whitelisted");
+        vm.expectEmit(address(token));
+        emit IReceivableToken.Whitelist(lender);
+        vm.prank(minter);
+        token.whitelist(lender);
+
+        assertTrue(token.isWhitelisted(lender), "still whitelisted");
+        vm.prank(minter);
+        token.transfer(lender, 1);
+        assertEq(token.balanceOf(lender), 1, "received");
+    }
+
     function testMintWhitelists() public {
         assertFalse(token.isWhitelisted(minter), "not whitelisted");
         vm.expectEmit(address(token));
@@ -385,17 +399,16 @@ contract ReceivableTokenTest is BaseTest {
         }
     }
 
-    function testWhitelistIsIdempotent() public {
-        _mint(1);
+    function testMintDoesNotEmitWhitelistForExplicitlyWhitelistedAccount() public {
+        assertTrue(token.isWhitelisted(lender), "already whitelisted");
         vm.recordLogs();
-        vm.prank(minter);
-        token.whitelist(lender);
-        assertEq(vm.getRecordedLogs().length, 0, "no second Whitelist");
-
-        assertTrue(token.isWhitelisted(lender), "still whitelisted");
-        vm.prank(minter);
-        token.transfer(lender, 1);
-        assertEq(token.balanceOf(lender), 1, "received");
+        vm.prank(lender);
+        token.mint(1, LENDER_REPORTED, lenderProof);
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        for (uint256 i; i < logs.length; ++i) {
+            assertTrue(logs[i].topics[0] != IReceivableToken.Whitelist.selector, "no Whitelist");
+        }
+        assertEq(token.balanceOf(lender), 1, "minted balance");
     }
 
     function testNonWhitelistedCannotReceive() public {

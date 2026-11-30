@@ -92,10 +92,11 @@ contract ReceivableToken is IReceivableToken {
 
     /// OWNER FUNCTION ///
 
-    /// @dev Whitelists `account` permanently.
+    /// @dev Whitelists `account` permanently. Emits `Whitelist` even if the account is already whitelisted.
     function whitelist(address account) external {
         require(msg.sender == owner, NotOwner());
-        _whitelist(account);
+        _isWhitelisted[account] = true;
+        emit Whitelist(account);
     }
 
     /// MINTER FUNCTIONS ///
@@ -109,7 +110,10 @@ contract ReceivableToken is IReceivableToken {
         require(newMinted <= reported, ExceedsReceivables());
         minted[msg.sender] = newMinted;
 
-        _whitelist(msg.sender);
+        if (!_isWhitelisted[msg.sender]) {
+            _isWhitelisted[msg.sender] = true;
+            emit Whitelist(msg.sender);
+        }
         emit Mint(msg.sender, amount, reported);
 
         _credit(msg.sender, amount);
@@ -195,13 +199,6 @@ contract ReceivableToken is IReceivableToken {
     }
 
     /// HELPERS ///
-
-    function _whitelist(address account) internal {
-        if (!_isWhitelisted[account]) {
-            _isWhitelisted[account] = true;
-            emit Whitelist(account);
-        }
-    }
 
     function _transfer(address from, address to, uint256 amount) internal {
         _debit(from, amount);

@@ -58,6 +58,7 @@ The token's immutable Merkle root commits to a single report of minting allowanc
 Excess receipts can only be extracted by minting within the remaining fixed allowances and redeeming. Receipts beyond the total allowances cannot be withdrawn.
 
 Midnight and the token itself are always whitelisted. The owner can whitelist other accounts with `whitelist(account)`. Accounts that successfully call `mint` are also whitelisted.
+Every successful `whitelist(account)` call emits `Whitelist`. Minting emits it only when first recording the caller in the whitelist.
 Whitelisting is permanent. Only whitelisted accounts can receive tokens; zero-value transfers to any account succeed, so a liquidation that only realizes bad debt works with any receiver.
 Midnight is always whitelisted, so nothing can freeze the tokens supplied as collateral on it.
 
