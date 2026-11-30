@@ -26,7 +26,7 @@ methods {
 
 persistent ghost mathint ratificationCalls;
 
-persistent ghost address ratifiedBy;
+persistent ghost address ratifier;
 
 persistent ghost address ratifiedMaker;
 
@@ -36,14 +36,14 @@ persistent ghost address ratifiedTaker;
 
 persistent ghost bytes32 ratificationResult;
 
-function recordRatification(address ratifier, Midnight.Offer offer, address taker) returns bytes32 {
+function recordRatification(address _ratifier, Midnight.Offer offer, address taker) returns bytes32 {
     bool reverts;
     if (reverts) {
         revert();
     }
     bytes32 result;
     ratificationCalls = ratificationCalls + 1;
-    ratifiedBy = ratifier;
+    ratifier = _ratifier;
     ratifiedMaker = offer.maker;
     ratifiedCallback = offer.callback;
     ratifiedTaker = taker;
@@ -86,7 +86,7 @@ rule takeRequiresRatifierSuccess(env e, Midnight.Offer offer, bytes ratifierData
     take(e, offer, ratifierData, units, taker, receiverIfTakerIsSeller, takerCallback, takerCallbackData);
 
     assert ratificationCalls == 1;
-    assert ratifiedBy == offer.ratifier;
+    assert ratifier == offer.ratifier;
     assert ratifiedMaker == offer.maker && ratifiedCallback == offer.callback && ratifiedTaker == taker;
     assert ratificationResult == Utils.callbackSuccess();
 }
