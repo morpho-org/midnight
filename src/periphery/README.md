@@ -51,6 +51,7 @@ Calldata is limited to 1,000,000 bytes.
 An ERC-20 claim on receipts paid to the token contract that can be used as collateral on Midnight.
 After a single settlement, the redemption rate divides the assets held by the reported claims not yet redeemed, including unminted claims.
 Payouts round down and cap at one asset unit per token. Redeeming before settlement can burn tokens for no assets.
+Assets with reentrant transfer hooks are not supported.
 
 Accounts mint up to the allowances in a single Merkle report, whose root and total are fixed at deployment.
 Assets above the reported total are not redeemable.

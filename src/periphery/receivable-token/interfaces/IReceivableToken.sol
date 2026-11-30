@@ -17,7 +17,6 @@ interface IReceivableToken is IERC20, ILiquidateCallback, IRepayCallback {
     error NotMidnight();
     error NotWhitelisted();
     error NotWhitelister();
-    error Reentrancy();
 
     // forgefmt: disable-start
     /// EVENTS ///

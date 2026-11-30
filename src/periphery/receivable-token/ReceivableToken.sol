@@ -15,6 +15,7 @@ import {IReceivableToken} from "./interfaces/IReceivableToken.sol";
 ///
 /// RECEIPTS
 /// @dev Receipts are paid in a single settlement by transferring the asset directly to this contract.
+/// @dev Assets with reentrant transfer hooks are not supported.
 ///
 /// REPORT
 /// @dev The immutable `root` commits to a report of `(account, reported)` leaves, where `reported` is the cumulative
@@ -40,7 +41,6 @@ import {IReceivableToken} from "./interfaces/IReceivableToken.sol";
 /// onLiquidate, which burns them at the redemption rate. It approves Midnight for the repaid units and sends the
 /// remaining assets to the liquidator, who never holds the token.
 /// @dev The liquidation reverts if the redeemed assets do not cover the repaid units.
-/// @dev Redemptions are blocked during the payout, before Midnight collects the repaid units.
 /// @dev The callback only works on markets whose loan token is the asset. On other markets, only whitelisted
 /// accounts can receive seized tokens.
 ///
@@ -78,7 +78,6 @@ contract ReceivableToken is IReceivableToken {
     mapping(address owner => mapping(address spender => uint256)) public allowance;
     /// @dev Total tokens minted by the account.
     mapping(address account => uint256) public minted;
-    bool private transient _payingLiquidator;
 
     /// CONSTRUCTOR ///
 
@@ -172,9 +171,7 @@ contract ReceivableToken is IReceivableToken {
         emit RedeemSeized(caller, id, borrower, seizedAssets, repaidUnits, assets);
 
         ERC20Lib.safeApprove(asset, midnight, repaidUnits);
-        _payingLiquidator = true;
         SafeTransferLib.safeTransfer(asset, caller, assets - repaidUnits);
-        _payingLiquidator = false;
         return CALLBACK_SUCCESS;
     }
 
@@ -242,14 +239,12 @@ contract ReceivableToken is IReceivableToken {
     /// HELPERS ///
 
     function _toAssets(uint256 tokens) internal view returns (uint256) {
-        require(!_payingLiquidator, Reentrancy());
         uint256 receipts = cash();
         uint256 claims = totalReported - burned;
         return receipts < claims ? UtilsLib.mulDivDown(tokens, receipts, claims) : tokens;
     }
 
     function _toTokens(uint256 assets) internal view returns (uint256) {
-        require(!_payingLiquidator, Reentrancy());
         uint256 receipts = cash();
         require(assets <= receipts, InsufficientCash());
         uint256 claims = totalReported - burned;
