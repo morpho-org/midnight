@@ -15,21 +15,16 @@ import {ReceivableToken} from "../src/periphery/receivable-token/ReceivableToken
 import {
     IReceivableToken,
     Signature,
-    SET_MINT_ALLOWANCES_TYPEHASH,
+    SET_MINT_ALLOWANCE_TYPEHASH,
     EIP712_DOMAIN_TYPEHASH
 } from "../src/periphery/receivable-token/interfaces/IReceivableToken.sol";
 import {Vm} from "../lib/forge-std/src/Vm.sol";
 
-string constant SET_MINT_ALLOWANCES_TYPE = "SetMintAllowances(address[] accounts,uint256[] amounts)";
+string constant SET_MINT_ALLOWANCE_TYPE = "SetMintAllowance(address account,uint256 amount)";
 bytes constant EIP712_DOMAIN_TYPE = "EIP712Domain(uint256 chainId,address verifyingContract)";
 
 contract ReceivableTokenTest is BaseTest {
     using UtilsLib for uint256;
-
-    struct MintAllowances {
-        address[] accounts;
-        uint256[] amounts;
-    }
 
     uint256 internal constant REPORTED = 1_000e18;
     uint256 internal constant OTHER_REPORTED = 500e18;
@@ -65,22 +60,20 @@ contract ReceivableTokenTest is BaseTest {
         token = IReceivableToken(
             factory.createReceivableToken(signer, minter, address(loanToken), "Receivable A", "rA", bytes32(0))
         );
-        address[] memory accounts = new address[](2);
-        uint256[] memory amounts = new uint256[](2);
-        accounts[0] = minter;
-        accounts[1] = lender;
-        amounts[0] = REPORTED;
-        amounts[1] = LENDER_REPORTED;
-        token.setMintAllowances(accounts, amounts, _signAllowances(signerKey, token, block.chainid, accounts, amounts));
+        token.setMintAllowance(minter, REPORTED, _signAllowance(signerKey, token, block.chainid, minter, REPORTED));
+        token.setMintAllowance(
+            lender, LENDER_REPORTED, _signAllowance(signerKey, token, block.chainid, lender, LENDER_REPORTED)
+        );
 
         otherToken = IReceivableToken(
             factory.createReceivableToken(
                 otherSigner, otherMinter, address(loanToken), "Receivable B", "rB", bytes32(0)
             )
         );
-        (accounts, amounts) = _singleAllowance(otherMinter, OTHER_REPORTED);
-        otherToken.setMintAllowances(
-            accounts, amounts, _signAllowances(otherSignerKey, otherToken, block.chainid, accounts, amounts)
+        otherToken.setMintAllowance(
+            otherMinter,
+            OTHER_REPORTED,
+            _signAllowance(otherSignerKey, otherToken, block.chainid, otherMinter, OTHER_REPORTED)
         );
         vm.prank(minter);
         token.whitelist(lender);
@@ -93,31 +86,29 @@ contract ReceivableTokenTest is BaseTest {
 
     /// HELPERS ///
 
-    function _signAllowances(
+    function _signAllowance(
         uint256 key,
         IReceivableToken verifyingToken,
         uint256 chainId,
-        address[] memory accounts,
-        uint256[] memory amounts
+        address account,
+        uint256 amount
     ) internal pure returns (Signature memory) {
-        bytes32 structHash = vm.eip712HashStruct(
-            SET_MINT_ALLOWANCES_TYPE, abi.encode(MintAllowances(accounts, amounts))
-        );
+        bytes32 structHash = vm.eip712HashStruct(SET_MINT_ALLOWANCE_TYPE, abi.encode(account, amount));
         bytes32 domainSeparator = keccak256(abi.encode(keccak256(EIP712_DOMAIN_TYPE), chainId, address(verifyingToken)));
         bytes32 digest = keccak256(bytes.concat("\x19\x01", domainSeparator, structHash));
         (uint8 v, bytes32 r, bytes32 s) = vm.sign(key, digest);
         return Signature({v: v, r: r, s: s});
     }
 
-    function _singleAllowance(address account, uint256 amount)
+    function _encodeSetMintAllowance(IReceivableToken verifyingToken, address account, uint256 amount)
         internal
-        pure
-        returns (address[] memory accounts, uint256[] memory amounts)
+        view
+        returns (bytes memory)
     {
-        accounts = new address[](1);
-        amounts = new uint256[](1);
-        accounts[0] = account;
-        amounts[0] = amount;
+        return abi.encodeCall(
+            IReceivableToken.setMintAllowance,
+            (account, amount, _signAllowance(signerKey, verifyingToken, block.chainid, account, amount))
+        );
     }
 
     function _reserveToken(bytes32 salt) internal returns (IReceivableToken) {
@@ -175,8 +166,8 @@ contract ReceivableTokenTest is BaseTest {
 
     /// FACTORY ///
 
-    function testSetMintAllowancesTypeHash() public pure {
-        assertEq(SET_MINT_ALLOWANCES_TYPEHASH, keccak256(bytes(SET_MINT_ALLOWANCES_TYPE)), "typehash");
+    function testSetMintAllowanceTypeHash() public pure {
+        assertEq(SET_MINT_ALLOWANCE_TYPEHASH, keccak256(bytes(SET_MINT_ALLOWANCE_TYPE)), "typehash");
     }
 
     function testEip712DomainTypeHash() public pure {
@@ -257,8 +248,8 @@ contract ReceivableTokenTest is BaseTest {
         assertEq(factory.midnight(), address(midnight), "factory midnight");
         assertEq(token.midnight(), address(midnight), "token midnight");
         assertTrue(otherToken.isWhitelisted(address(midnight)), "midnight whitelisted");
-        assertTrue(token.mintAllowancesSet(), "allowances set");
-        assertTrue(otherToken.mintAllowancesSet(), "other allowances set");
+        assertTrue(token.hasMintAllowances(), "allowances set");
+        assertTrue(otherToken.hasMintAllowances(), "other allowances set");
 
         vm.prank(stranger);
         address created =
@@ -288,101 +279,109 @@ contract ReceivableTokenTest is BaseTest {
         IReceivableToken reserved = _reserveToken(salt);
         assertEq(address(reserved), predicted, "address");
         assertTrue(factory.isReceivableToken(address(reserved)), "registered");
-        assertFalse(reserved.mintAllowancesSet(), "unset");
+        assertFalse(reserved.hasMintAllowances(), "unset");
         assertNotEq(address(_reserveToken(bytes32(uint256(2)))), predicted, "different salt");
     }
 
-    function testSetMintAllowancesByRelayer() public {
+    function testSetMintAllowanceByRelayer() public {
         IReceivableToken reserved = _reserveToken(bytes32(0));
-        (address[] memory accounts, uint256[] memory amounts) = _singleAllowance(minter, REPORTED);
-        Signature memory signature = _signAllowances(signerKey, reserved, block.chainid, accounts, amounts);
+        Signature memory signature = _signAllowance(signerKey, reserved, block.chainid, minter, REPORTED);
 
         vm.expectEmit(address(reserved));
-        emit IReceivableToken.SetMintAllowances(stranger, accounts, amounts);
+        emit IReceivableToken.SetMintAllowance(stranger, minter, REPORTED);
         vm.prank(stranger);
-        reserved.setMintAllowances(accounts, amounts, signature);
-        assertTrue(reserved.mintAllowancesSet(), "finalized");
+        reserved.setMintAllowance(minter, REPORTED, signature);
+        assertTrue(reserved.hasMintAllowances(), "first allowance set");
 
-        vm.expectRevert(IReceivableToken.MintAllowancesAlreadySet.selector);
-        reserved.setMintAllowances(accounts, amounts, signature);
+        vm.expectRevert(IReceivableToken.MintAllowanceAlreadySet.selector);
+        reserved.setMintAllowance(minter, REPORTED, signature);
 
         vm.prank(minter);
         reserved.mint(REPORTED);
         assertEq(reserved.balanceOf(minter), REPORTED, "minted");
 
-        (accounts, amounts) = _singleAllowance(otherMinter, OTHER_REPORTED);
-        signature = _signAllowances(signerKey, reserved, block.chainid, accounts, amounts);
-        vm.expectRevert(IReceivableToken.MintAllowancesAlreadySet.selector);
-        reserved.setMintAllowances(accounts, amounts, signature);
+        signature = _signAllowance(signerKey, reserved, block.chainid, minter, OTHER_REPORTED);
+        vm.expectRevert(IReceivableToken.MintAllowanceAlreadySet.selector);
+        reserved.setMintAllowance(minter, OTHER_REPORTED, signature);
         assertEq(reserved.remainingMintAllowance(minter), 0, "not restored");
-        assertEq(reserved.remainingMintAllowance(otherMinter), 0, "not added");
+
+        signature = _signAllowance(signerKey, reserved, block.chainid, otherMinter, OTHER_REPORTED);
+        reserved.setMintAllowance(otherMinter, OTHER_REPORTED, signature);
+        assertEq(reserved.remainingMintAllowance(otherMinter), OTHER_REPORTED, "added separately");
     }
 
-    function testSetMintAllowancesRejectsInvalidArrays() public {
+    function testSetZeroMintAllowance() public {
         IReceivableToken reserved = _reserveToken(bytes32(0));
-        address[] memory accounts = new address[](0);
-        uint256[] memory amounts = new uint256[](0);
-        Signature memory signature = _signAllowances(signerKey, reserved, block.chainid, accounts, amounts);
-        vm.expectRevert(IReceivableToken.EmptyMintAllowances.selector);
-        reserved.setMintAllowances(accounts, amounts, signature);
-
-        accounts = new address[](2);
-        accounts[0] = minter;
-        accounts[1] = minter;
-        signature = _signAllowances(signerKey, reserved, block.chainid, accounts, amounts);
-        vm.expectRevert(IReceivableToken.MintAllowanceLengthMismatch.selector);
-        reserved.setMintAllowances(accounts, amounts, signature);
-
-        amounts = new uint256[](2);
-        amounts[1] = REPORTED;
-        signature = _signAllowances(signerKey, reserved, block.chainid, accounts, amounts);
-        vm.expectRevert(IReceivableToken.DuplicateMintAllowanceAccount.selector);
-        reserved.setMintAllowances(accounts, amounts, signature);
-        assertFalse(reserved.mintAllowancesSet(), "unset");
-
-        (accounts, amounts) = _singleAllowance(minter, 0);
-        reserved.setMintAllowances(
-            accounts, amounts, _signAllowances(signerKey, reserved, block.chainid, accounts, amounts)
-        );
+        Signature memory signature = _signAllowance(signerKey, reserved, block.chainid, minter, 0);
+        vm.prank(signer);
+        reserved.setMintAllowance(minter, 0, signature);
+        vm.expectRevert(IReceivableToken.MintAllowanceAlreadySet.selector);
+        reserved.setMintAllowance(minter, 0, signature);
         vm.prank(minter);
         reserved.mint(0);
         assertTrue(reserved.isWhitelisted(minter), "included zero allowance can mint zero");
     }
 
-    function testSetMintAllowancesInvalidSignature() public {
+    function testSetMintAllowanceInvalidSignature() public {
         IReceivableToken reserved = _reserveToken(bytes32(0));
         IReceivableToken otherReserved = _reserveToken(bytes32(uint256(1)));
-        (address[] memory accounts, uint256[] memory amounts) = _singleAllowance(minter, REPORTED);
-        Signature memory validSig = _signAllowances(signerKey, reserved, block.chainid, accounts, amounts);
+        Signature memory validSig = _signAllowance(signerKey, reserved, block.chainid, minter, REPORTED);
 
-        Signature memory wrongKeySig = _signAllowances(otherSignerKey, reserved, block.chainid, accounts, amounts);
+        Signature memory wrongKeySig = _signAllowance(otherSignerKey, reserved, block.chainid, minter, REPORTED);
         vm.expectRevert(IReceivableToken.InvalidSignature.selector);
-        reserved.setMintAllowances(accounts, amounts, wrongKeySig);
+        reserved.setMintAllowance(minter, REPORTED, wrongKeySig);
 
         Signature memory zeroSig = Signature({v: 0, r: validSig.r, s: validSig.s});
         vm.expectRevert(IReceivableToken.InvalidSignature.selector);
-        reserved.setMintAllowances(accounts, amounts, zeroSig);
-
-        accounts[0] = otherMinter;
-        vm.expectRevert(IReceivableToken.InvalidSignature.selector);
-        reserved.setMintAllowances(accounts, amounts, validSig);
-        accounts[0] = minter;
-        amounts[0] = OTHER_REPORTED;
-        vm.expectRevert(IReceivableToken.InvalidSignature.selector);
-        reserved.setMintAllowances(accounts, amounts, validSig);
-        amounts[0] = REPORTED;
-
-        Signature memory wrongChainSig = _signAllowances(signerKey, reserved, block.chainid + 1, accounts, amounts);
-        vm.expectRevert(IReceivableToken.InvalidSignature.selector);
-        reserved.setMintAllowances(accounts, amounts, wrongChainSig);
+        reserved.setMintAllowance(minter, REPORTED, zeroSig);
 
         vm.expectRevert(IReceivableToken.InvalidSignature.selector);
-        otherReserved.setMintAllowances(accounts, amounts, validSig);
-        assertFalse(reserved.mintAllowancesSet(), "unset");
-        assertFalse(otherReserved.mintAllowancesSet(), "other unset");
+        reserved.setMintAllowance(otherMinter, REPORTED, validSig);
+        vm.expectRevert(IReceivableToken.InvalidSignature.selector);
+        reserved.setMintAllowance(minter, OTHER_REPORTED, validSig);
+
+        Signature memory wrongChainSig = _signAllowance(signerKey, reserved, block.chainid + 1, minter, REPORTED);
+        vm.expectRevert(IReceivableToken.InvalidSignature.selector);
+        reserved.setMintAllowance(minter, REPORTED, wrongChainSig);
+
+        vm.expectRevert(IReceivableToken.InvalidSignature.selector);
+        otherReserved.setMintAllowance(minter, REPORTED, validSig);
+        assertFalse(reserved.hasMintAllowances(), "unset");
+        assertFalse(otherReserved.hasMintAllowances(), "other unset");
     }
 
-    function testUnfinalizedTokenRejectsMintAndCallbacks() public {
+    function testMulticallSetsMintAllowances() public {
+        IReceivableToken reserved = _reserveToken(bytes32(0));
+        bytes[] memory calls = new bytes[](2);
+        calls[0] = _encodeSetMintAllowance(reserved, minter, REPORTED);
+        calls[1] = _encodeSetMintAllowance(reserved, otherMinter, OTHER_REPORTED);
+
+        vm.expectEmit(address(reserved));
+        emit IReceivableToken.SetMintAllowance(stranger, minter, REPORTED);
+        vm.expectEmit(address(reserved));
+        emit IReceivableToken.SetMintAllowance(stranger, otherMinter, OTHER_REPORTED);
+        vm.prank(stranger);
+        reserved.multicall(calls);
+        assertEq(reserved.remainingMintAllowance(minter), REPORTED, "first allowance");
+        assertEq(reserved.remainingMintAllowance(otherMinter), OTHER_REPORTED, "second allowance");
+    }
+
+    function testMulticallRevertsAllAllowanceUpdates() public {
+        IReceivableToken reserved = _reserveToken(bytes32(0));
+        bytes[] memory calls = new bytes[](2);
+        calls[0] = _encodeSetMintAllowance(reserved, minter, REPORTED);
+        calls[1] = calls[0];
+        vm.expectRevert(IReceivableToken.MintAllowanceAlreadySet.selector);
+        reserved.multicall(calls);
+        assertFalse(reserved.hasMintAllowances(), "first allowance flag rolled back");
+        assertEq(reserved.remainingMintAllowance(minter), 0, "allowance rolled back");
+
+        calls[1] = _encodeSetMintAllowance(reserved, otherMinter, OTHER_REPORTED);
+        reserved.multicall(calls);
+        assertEq(reserved.remainingMintAllowance(minter), REPORTED, "first allowance can be set again");
+    }
+
+    function testCallbacksGatedUntilFirstAllowance() public {
         IReceivableToken reserved = _reserveToken(bytes32(0));
         Market memory market = _market();
         market.collateralParams[0].token = address(reserved);
@@ -390,7 +389,7 @@ contract ReceivableTokenTest is BaseTest {
         bytes memory collateralIndex = abi.encode(uint256(0));
 
         vm.prank(minter);
-        vm.expectRevert(IReceivableToken.MintAllowancesNotSet.selector);
+        vm.expectRevert(IReceivableToken.ExceedsReceivables.selector);
         reserved.mint(REPORTED);
 
         vm.prank(address(midnight));
@@ -399,6 +398,18 @@ contract ReceivableTokenTest is BaseTest {
 
         vm.prank(address(midnight));
         vm.expectRevert(IReceivableToken.MintAllowancesNotSet.selector);
+        reserved.onLiquidate(stranger, id, market, 0, 0, 0, minter, address(reserved), "", 0);
+
+        reserved.setMintAllowance(minter, 0, _signAllowance(signerKey, reserved, block.chainid, minter, 0));
+        market.loanToken = address(0);
+        id = toId(market);
+
+        vm.prank(address(midnight));
+        vm.expectRevert(IReceivableToken.InvalidRepayment.selector);
+        reserved.onRepay(id, market, 0, minter, collateralIndex);
+
+        vm.prank(address(midnight));
+        vm.expectRevert(IReceivableToken.InvalidLiquidation.selector);
         reserved.onLiquidate(stranger, id, market, 0, 0, 0, minter, address(reserved), "", 0);
     }
 

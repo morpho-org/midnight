@@ -10,7 +10,7 @@ import {IERC20} from "./interfaces/IERC20.sol";
 import {
     IReceivableToken,
     Signature,
-    SET_MINT_ALLOWANCES_TYPEHASH,
+    SET_MINT_ALLOWANCE_TYPEHASH,
     EIP712_DOMAIN_TYPEHASH
 } from "./interfaces/IReceivableToken.sol";
 
@@ -21,7 +21,7 @@ import {
 /// unit of the asset as long as the contract holds it.
 ///
 /// REPORT
-/// @dev Anyone can set the mint allowances once with the signer's signature over the accounts and amounts.
+/// @dev Anyone can set an account's mint allowance once with the signer's signature over the account and amount.
 /// Excess receipts can only be extracted by minting within the remaining allowances and redeeming.
 ///
 /// REDEMPTIONS
@@ -67,7 +67,7 @@ import {
 contract ReceivableToken is IReceivableToken {
     struct MintAllowance {
         uint256 remaining;
-        bool isIncluded;
+        bool isSet;
     }
 
     /// STORAGE ///
@@ -77,7 +77,7 @@ contract ReceivableToken is IReceivableToken {
     address public immutable signer;
     uint8 public immutable decimals;
 
-    bool public mintAllowancesSet;
+    bool public hasMintAllowances;
     string public name;
     string public symbol;
     mapping(address account => bool) internal _isWhitelisted;
@@ -106,36 +106,36 @@ contract ReceivableToken is IReceivableToken {
         emit Constructor(_midnight, _asset, _whitelister, _signer, _name, _symbol, decimals);
     }
 
+    /// MULTICALL ///
+
+    function multicall(bytes[] calldata calls) external {
+        for (uint256 i = 0; i < calls.length; i++) {
+            (bool success, bytes memory returnData) = address(this).delegatecall(calls[i]);
+            if (!success) {
+                assembly ("memory-safe") {
+                    revert(add(returnData, 0x20), mload(returnData))
+                }
+            }
+        }
+    }
+
     /// REPORT FUNCTION ///
 
-    function setMintAllowances(address[] calldata accounts, uint256[] calldata amounts, Signature calldata signature)
-        external
-    {
-        require(!mintAllowancesSet, MintAllowancesAlreadySet());
-        require(accounts.length == amounts.length, MintAllowanceLengthMismatch());
-        require(accounts.length != 0, EmptyMintAllowances());
+    function setMintAllowance(address account, uint256 amount, Signature calldata signature) external {
+        MintAllowance storage mintAllowance = _mintAllowances[account];
+        require(!mintAllowance.isSet, MintAllowanceAlreadySet());
 
-        bytes32 hashStruct = keccak256(
-            abi.encode(
-                SET_MINT_ALLOWANCES_TYPEHASH,
-                keccak256(abi.encodePacked(accounts)),
-                keccak256(abi.encodePacked(amounts))
-            )
-        );
+        bytes32 hashStruct = keccak256(abi.encode(SET_MINT_ALLOWANCE_TYPEHASH, account, amount));
         bytes32 domainSeparator = keccak256(abi.encode(EIP712_DOMAIN_TYPEHASH, block.chainid, address(this)));
         bytes32 digest = keccak256(bytes.concat("\x19\x01", domainSeparator, hashStruct));
-        // forge-lint: disable-next-item(ecrecover) signature malleability cannot change the allowances or allow a second call.
+        // forge-lint: disable-next-item(ecrecover) signature malleability cannot change the allowance or allow a second call.
         address recovered = ecrecover(digest, signature.v, signature.r, signature.s);
         require(recovered != address(0) && recovered == signer, InvalidSignature());
 
-        for (uint256 i; i < accounts.length; ++i) {
-            MintAllowance storage mintAllowance = _mintAllowances[accounts[i]];
-            require(!mintAllowance.isIncluded, DuplicateMintAllowanceAccount());
-            mintAllowance.remaining = amounts[i];
-            mintAllowance.isIncluded = true;
-        }
-        mintAllowancesSet = true;
-        emit SetMintAllowances(msg.sender, accounts, amounts);
+        mintAllowance.remaining = amount;
+        mintAllowance.isSet = true;
+        hasMintAllowances = true;
+        emit SetMintAllowance(msg.sender, account, amount);
     }
 
     /// WHITELISTER FUNCTION ///
@@ -151,9 +151,8 @@ contract ReceivableToken is IReceivableToken {
 
     /// @dev Mints `amount` tokens to the caller, within its allowance under the report, and whitelists the caller.
     function mint(uint256 amount) external {
-        require(mintAllowancesSet, MintAllowancesNotSet());
         MintAllowance storage mintAllowance = _mintAllowances[msg.sender];
-        require(mintAllowance.isIncluded && amount <= mintAllowance.remaining, ExceedsReceivables());
+        require(mintAllowance.isSet && amount <= mintAllowance.remaining, ExceedsReceivables());
         mintAllowance.remaining -= amount;
 
         if (!_isWhitelisted[msg.sender]) {
@@ -194,7 +193,7 @@ contract ReceivableToken is IReceivableToken {
         uint256
     ) external returns (bytes32) {
         require(msg.sender == midnight, NotMidnight());
-        require(mintAllowancesSet, MintAllowancesNotSet());
+        require(hasMintAllowances, MintAllowancesNotSet());
         require(receiver == address(this), InvalidLiquidation());
         require(market.collateralParams[collateralIndex].token == address(this), InvalidLiquidation());
         require(market.loanToken == asset, InvalidLiquidation());
@@ -218,7 +217,7 @@ contract ReceivableToken is IReceivableToken {
         returns (bytes32)
     {
         require(msg.sender == midnight, NotMidnight());
-        require(mintAllowancesSet, MintAllowancesNotSet());
+        require(hasMintAllowances, MintAllowancesNotSet());
         uint256 collateralIndex = abi.decode(data, (uint256));
         require(market.collateralParams[collateralIndex].token == address(this), InvalidRepayment());
         require(market.loanToken == asset, InvalidRepayment());
