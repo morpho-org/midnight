@@ -16,23 +16,18 @@ import {IReceivableToken} from "./interfaces/IReceivableToken.sol";
 /// @dev Receipts are paid in the asset directly to this contract, by plain transfers. Each token is redeemable for one
 /// unit of the asset as long as the contract holds it.
 ///
-/// REPORTS
-/// @dev The owner publishes reports identified by a `rootId`: Merkle roots of `(account, reported)` leaves, where
-/// `reported` is the cumulative amount of tokens that `account` may mint under the report. The owner allocates the
-/// receipts expected by the token between accounts this way. Reports should be monotone: a new receivable increases
-/// `reported`, a receipt does not decrease it.
-/// @dev Under a report, an account can have minted at most `reported`. Receipts in excess of the outstanding tokens
-/// are extracted the same way: by minting within one's allowance and redeeming.
+/// REPORT
+/// @dev The immutable `root` commits to a report of `(account, reported)` leaves, where `reported` is the cumulative
+/// amount that `account` may mint. Excess receipts can only be extracted by minting within the fixed allowances
+/// and redeeming.
 ///
 /// REDEMPTIONS
 /// @dev Tokens redeem one for one, first come, first served: if the receipts fall short, the last holders to redeem
 /// bear the shortfall.
 ///
 /// HOLDERS
-/// @dev Whitelisted accounts are Midnight, this contract, plus every account that has submitted a valid proof under
-/// any report, by calling `mint`, possibly with amount 0. The owner can whitelist a non-minter, such as a liquidator
-/// or a buyer that wants to keep tokens, by including a leaf with `reported` = 0 in a report. Whitelisting is
-/// permanent: leaving an account out of a later report does not remove it.
+/// @dev Whitelisted accounts are Midnight, this contract, accounts the owner whitelists via `whitelist`, and
+/// accounts that successfully call `mint`. Whitelisting is permanent.
 /// @dev Only whitelisted accounts can receive tokens. Zero-value transfers to any account succeed, so a liquidation
 /// that only realizes bad debt works with any receiver.
 /// @dev Midnight, set by the factory, is always whitelisted, so nothing can freeze the tokens supplied as
@@ -63,71 +58,74 @@ import {IReceivableToken} from "./interfaces/IReceivableToken.sol";
 /// @dev A partial repayment reverts if withdrawing the redeemed collateral leaves the position unhealthy.
 ///
 /// TRUST
-/// @dev The owner fully determines who may mint how much, and who can hold tokens at all through its reports.
-/// Holders trust the owner and the payers of the receivables.
+/// @dev The report fixes who may mint and how much. Holders trust `signer` (verified by the factory over all
+/// deployment parameters), `owner` to whitelist other holders, and the payers to pay the receivables.
+/// @dev `midnight` and `signer` are only guaranteed for tokens registered in `ReceivableTokenFactory.isReceivableToken`.
 contract ReceivableToken is IReceivableToken {
     /// STORAGE ///
     address public immutable midnight;
     address public immutable asset;
+    address public immutable owner;
+    address public immutable signer;
     uint8 public immutable decimals;
+    bytes32 public immutable root;
 
     string public name;
     string public symbol;
-    address public owner;
     mapping(address account => bool) internal _isWhitelisted;
-    mapping(bytes32 rootId => bytes32) public roots;
     uint256 public totalSupply;
     mapping(address account => uint256) public balanceOf;
     mapping(address owner => mapping(address spender => uint256)) public allowance;
-    /// @dev Tokens minted by the account under the report.
-    mapping(bytes32 rootId => mapping(address account => uint256)) public minted;
+    /// @dev Total tokens minted by the account.
+    mapping(address account => uint256) public minted;
 
     /// CONSTRUCTOR ///
 
-    constructor(address _midnight, address _asset, address _owner, string memory _name, string memory _symbol) {
+    constructor(
+        address _midnight,
+        address _asset,
+        address _owner,
+        address _signer,
+        string memory _name,
+        string memory _symbol,
+        bytes32 _root
+    ) {
         midnight = _midnight;
         asset = _asset;
-        decimals = IERC20(_asset).decimals();
         owner = _owner;
+        signer = _signer;
+        decimals = IERC20(_asset).decimals();
+        root = _root;
         name = _name;
         symbol = _symbol;
-        emit Constructor(_midnight, _asset, _owner, _name, _symbol, decimals);
+        emit Constructor(_midnight, _asset, _owner, _signer, _name, _symbol, decimals, _root);
     }
 
-    /// OWNER FUNCTIONS ///
+    /// OWNER FUNCTION ///
 
-    function setOwner(address newOwner) external {
+    /// @dev Whitelists `account` permanently. Emits `Whitelist` even if the account is already whitelisted.
+    function whitelist(address account) external {
         require(msg.sender == owner, NotOwner());
-        owner = newOwner;
-        emit SetOwner(newOwner);
-    }
-
-    /// @dev Leaves are MerkleProofLib.leaf(account, reported).
-    function setRoot(bytes32 rootId, bytes32 newRoot) external {
-        require(msg.sender == owner, NotOwner());
-        roots[rootId] = newRoot;
-        emit SetRoot(rootId, newRoot);
+        _isWhitelisted[account] = true;
+        emit Whitelist(account);
     }
 
     /// MINTER FUNCTIONS ///
 
-    /// @dev Mints `amount` tokens to the caller, within its allowance under the report.
-    /// @dev `reported` and `proof` must match the report's current root, for the leaf (caller, reported).
-    /// @dev Whitelists the caller permanently. Calling `mint` with `amount` = 0 is the way to get whitelisted
-    /// without minting.
-    function mint(bytes32 rootId, uint256 amount, uint256 reported, bytes32[] memory proof) external {
+    /// @dev Mints `amount` tokens to the caller, within its allowance under the report, and whitelists the caller.
+    /// @dev `reported` and `proof` must match `root` for the leaf (caller, reported).
+    function mint(uint256 amount, uint256 reported, bytes32[] memory proof) external {
         bytes32 leaf = MerkleProofLib.leaf(msg.sender, reported);
-        require(MerkleProofLib.verify(proof, roots[rootId], leaf), InvalidProof());
-        uint256 newMinted = minted[rootId][msg.sender] + amount;
+        require(MerkleProofLib.verify(proof, root, leaf), InvalidProof());
+        uint256 newMinted = minted[msg.sender] + amount;
         require(newMinted <= reported, ExceedsReceivables());
-        minted[rootId][msg.sender] = newMinted;
+        minted[msg.sender] = newMinted;
 
         if (!_isWhitelisted[msg.sender]) {
             _isWhitelisted[msg.sender] = true;
             emit Whitelist(msg.sender);
         }
-
-        emit Mint(rootId, msg.sender, amount, reported);
+        emit Mint(msg.sender, amount, reported);
 
         _credit(msg.sender, amount);
         emit Transfer(address(0), msg.sender, amount);
@@ -200,7 +198,7 @@ contract ReceivableToken is IReceivableToken {
 
     /// VIEW FUNCTIONS ///
 
-    /// @dev Midnight and this contract are always whitelisted; other accounts once they have proven a leaf in a report.
+    /// @dev Midnight and this contract are always whitelisted; other accounts are whitelisted via `whitelist` or `mint`.
     function isWhitelisted(address account) public view returns (bool) {
         return account == midnight || account == address(this) || _isWhitelisted[account];
     }
