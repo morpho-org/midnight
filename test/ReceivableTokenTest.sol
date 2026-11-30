@@ -21,7 +21,7 @@ import {IReceivableToken} from "../src/periphery/receivable-token/interfaces/IRe
 import {Vm} from "../lib/forge-std/src/Vm.sol";
 
 bytes constant CREATE_RECEIVABLE_TOKEN_TYPE =
-    "CreateReceivableToken(address owner,address asset,string name,string symbol,bytes32 root,uint256 nonce)";
+    "CreateReceivableToken(address whitelister,address asset,string name,string symbol,bytes32 root,uint256 nonce)";
 bytes constant EIP712_DOMAIN_TYPE = "EIP712Domain(uint256 chainId,address verifyingContract)";
 
 contract ReceivableTokenTest is BaseTest {
@@ -88,7 +88,7 @@ contract ReceivableTokenTest is BaseTest {
         uint256 key,
         address verifyingFactory,
         uint256 chainId,
-        address owner,
+        address whitelister,
         address asset,
         string memory name,
         string memory symbol,
@@ -98,7 +98,7 @@ contract ReceivableTokenTest is BaseTest {
         bytes32 structHash = keccak256(
             abi.encode(
                 CREATE_RECEIVABLE_TOKEN_TYPEHASH,
-                owner,
+                whitelister,
                 asset,
                 keccak256(bytes(name)),
                 keccak256(bytes(symbol)),
@@ -115,7 +115,7 @@ contract ReceivableTokenTest is BaseTest {
     function _createToken(
         address _signer,
         uint256 key,
-        address owner,
+        address whitelister,
         address asset,
         string memory name,
         string memory symbol,
@@ -123,8 +123,8 @@ contract ReceivableTokenTest is BaseTest {
     ) internal returns (address) {
         uint256 nonce = factory.nonces(_signer);
         Signature memory sig =
-            _signCreate(key, address(factory), block.chainid, owner, asset, name, symbol, root, nonce);
-        return factory.createReceivableToken(_signer, owner, asset, name, symbol, root, nonce, sig);
+            _signCreate(key, address(factory), block.chainid, whitelister, asset, name, symbol, root, nonce);
+        return factory.createReceivableToken(_signer, whitelister, asset, name, symbol, root, nonce, sig);
     }
 
     function _hashPair(bytes32 a, bytes32 b) internal pure returns (bytes32) {
@@ -252,13 +252,13 @@ contract ReceivableTokenTest is BaseTest {
         assertEq(token.name(), "Receivable A", "name");
         assertEq(token.symbol(), "rA", "symbol");
         assertTrue(address(token) != address(otherToken), "distinct");
-        assertEq(token.owner(), minter, "owner");
+        assertEq(token.whitelister(), minter, "whitelister");
         assertEq(token.signer(), signer, "signer");
         assertEq(otherToken.signer(), otherSigner, "other signer");
         assertEq(factory.nonces(signer), 1, "signer nonce");
         assertEq(factory.nonces(otherSigner), 1, "otherSigner nonce");
         assertFalse(token.isWhitelisted(minter), "minter whitelisted on first mint");
-        assertTrue(token.isWhitelisted(lender), "lender whitelisted by owner");
+        assertTrue(token.isWhitelisted(lender), "lender whitelisted by whitelister");
         assertFalse(otherToken.isWhitelisted(minter), "whitelist is per token");
         assertEq(token.asset(), address(loanToken), "asset");
         assertEq(token.decimals(), 18, "decimals");
@@ -285,7 +285,7 @@ contract ReceivableTokenTest is BaseTest {
         address created =
             factory.createReceivableToken(signer, stranger, address(loanToken), "Fresh", "FRS", root, 1, nextSig);
         assertTrue(factory.isReceivableToken(created), "fresh registered");
-        assertEq(IReceivableToken(created).owner(), stranger, "fresh owner");
+        assertEq(IReceivableToken(created).whitelister(), stranger, "fresh whitelister");
         assertEq(IReceivableToken(created).signer(), signer, "fresh signer");
         assertEq(factory.nonces(signer), 2, "signer nonce incremented");
     }
@@ -520,9 +520,9 @@ contract ReceivableTokenTest is BaseTest {
         assertEq(token.minted(stranger), 0, "minted");
     }
 
-    function testWhitelistOnlyOwner() public {
+    function testWhitelistOnlyWhitelister() public {
         vm.prank(stranger);
-        vm.expectRevert(IReceivableToken.NotOwner.selector);
+        vm.expectRevert(IReceivableToken.NotWhitelister.selector);
         token.whitelist(stranger);
         assertFalse(token.isWhitelisted(stranger), "stranger not whitelisted");
     }

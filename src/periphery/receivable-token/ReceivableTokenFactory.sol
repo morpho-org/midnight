@@ -27,7 +27,7 @@ contract ReceivableTokenFactory is IReceivableTokenFactory {
     /// @dev Returns the address of the deployed ReceivableToken.
     function createReceivableToken(
         address signer,
-        address owner,
+        address whitelister,
         address asset,
         string memory name,
         string memory symbol,
@@ -40,7 +40,7 @@ contract ReceivableTokenFactory is IReceivableTokenFactory {
         bytes32 hashStruct = keccak256(
             abi.encode(
                 CREATE_RECEIVABLE_TOKEN_TYPEHASH,
-                owner,
+                whitelister,
                 asset,
                 keccak256(bytes(name)),
                 keccak256(bytes(symbol)),
@@ -56,10 +56,12 @@ contract ReceivableTokenFactory is IReceivableTokenFactory {
 
         bytes32 salt = keccak256(abi.encode(signer, nonce));
         address newReceivableToken =
-            address(new ReceivableToken{salt: salt}(midnight, asset, owner, signer, name, symbol, root));
+            address(new ReceivableToken{salt: salt}(midnight, asset, whitelister, signer, name, symbol, root));
 
         isReceivableToken[newReceivableToken] = true;
-        emit CreateReceivableToken(signer, asset, newReceivableToken, owner, name, symbol, root, nonce, msg.sender);
+        emit CreateReceivableToken(
+            signer, asset, newReceivableToken, whitelister, name, symbol, root, nonce, msg.sender
+        );
 
         return newReceivableToken;
     }
