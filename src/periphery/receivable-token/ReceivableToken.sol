@@ -15,15 +15,14 @@ import {IReceivableToken} from "./interfaces/IReceivableToken.sol";
 ///
 /// RECEIPTS
 /// @dev Receipts are paid in a single settlement by transferring the asset directly to this contract.
-/// To share a shortfall across all claims, mint them before the first redemption.
 ///
 /// REPORT
 /// @dev The immutable `root` commits to a report of `(account, reported)` leaves, where `reported` is the cumulative
-/// amount that `account` may mint. Excess receipts can only be extracted by minting within the fixed allowances
-/// and redeeming.
+/// amount that `account` may mint. The signed `totalReported` is the sum of the report's allowances.
 ///
 /// REDEMPTIONS
-/// @dev Tokens redeem for a pro-rata share of the assets held, capped at one asset unit per token and rounded down.
+/// @dev Tokens redeem at the ratio of assets held to reported claims not yet redeemed, including unminted claims.
+/// Payouts are capped at one asset unit per token and rounded down.
 /// Redeeming before settlement can burn tokens for no assets.
 ///
 /// HOLDERS
@@ -68,11 +67,13 @@ contract ReceivableToken is IReceivableToken {
     address public immutable signer;
     uint8 public immutable decimals;
     bytes32 public immutable root;
+    uint256 public immutable totalReported;
 
     string public name;
     string public symbol;
     mapping(address account => bool) internal _isWhitelisted;
     uint256 public totalSupply;
+    uint256 public burned;
     mapping(address account => uint256) public balanceOf;
     mapping(address owner => mapping(address spender => uint256)) public allowance;
     /// @dev Total tokens minted by the account.
@@ -88,7 +89,8 @@ contract ReceivableToken is IReceivableToken {
         address _signer,
         string memory _name,
         string memory _symbol,
-        bytes32 _root
+        bytes32 _root,
+        uint256 _totalReported
     ) {
         midnight = _midnight;
         asset = _asset;
@@ -96,9 +98,10 @@ contract ReceivableToken is IReceivableToken {
         signer = _signer;
         decimals = IERC20(_asset).decimals();
         root = _root;
+        totalReported = _totalReported;
         name = _name;
         symbol = _symbol;
-        emit Constructor(_midnight, _asset, _whitelister, _signer, _name, _symbol, decimals, _root);
+        emit Constructor(_midnight, _asset, _whitelister, _signer, _name, _symbol, decimals, _root, _totalReported);
     }
 
     /// WHITELISTER FUNCTION ///
@@ -119,6 +122,7 @@ contract ReceivableToken is IReceivableToken {
         require(MerkleProofLib.verify(proof, root, leaf), InvalidProof());
         uint256 newMinted = minted[msg.sender] + amount;
         require(newMinted <= reported, ExceedsReceivables());
+        require(amount <= totalReported - burned - totalSupply, ExceedsReceivables());
         minted[msg.sender] = newMinted;
 
         if (!_isWhitelisted[msg.sender]) {
@@ -136,8 +140,7 @@ contract ReceivableToken is IReceivableToken {
     /// @dev Burns `amount` tokens of the caller and sends their pro-rata assets to `receiver`.
     function redeem(uint256 amount, address receiver) external {
         uint256 assets = _toAssets(amount);
-        _debit(msg.sender, amount);
-        emit Transfer(msg.sender, address(0), amount);
+        _burn(msg.sender, amount);
         emit Redeem(msg.sender, receiver, amount, assets);
         SafeTransferLib.safeTransfer(asset, receiver, assets);
     }
@@ -165,8 +168,7 @@ contract ReceivableToken is IReceivableToken {
 
         uint256 assets = _toAssets(seizedAssets);
         require(repaidUnits <= assets, InvalidLiquidation());
-        _debit(address(this), seizedAssets);
-        emit Transfer(address(this), address(0), seizedAssets);
+        _burn(address(this), seizedAssets);
         emit RedeemSeized(caller, id, borrower, seizedAssets, repaidUnits, assets);
 
         ERC20Lib.safeApprove(asset, midnight, repaidUnits);
@@ -192,8 +194,7 @@ contract ReceivableToken is IReceivableToken {
 
         // forge-lint: disable-next-item(reentrancy-no-eth) Midnight only reads the oracle and transfers this token.
         IMidnight(midnight).withdrawCollateral(market, collateralIndex, tokens, onBehalf, address(this));
-        _debit(address(this), tokens);
-        emit Transfer(address(this), address(0), tokens);
+        _burn(address(this), tokens);
         emit RedeemRepaid(id, onBehalf, units, tokens);
 
         ERC20Lib.safeApprove(asset, midnight, units);
@@ -243,16 +244,22 @@ contract ReceivableToken is IReceivableToken {
     function _toAssets(uint256 tokens) internal view returns (uint256) {
         require(!_payingLiquidator, Reentrancy());
         uint256 receipts = cash();
-        uint256 supply = totalSupply;
-        return receipts < supply ? UtilsLib.mulDivDown(tokens, receipts, supply) : tokens;
+        uint256 claims = totalReported - burned;
+        return receipts < claims ? UtilsLib.mulDivDown(tokens, receipts, claims) : tokens;
     }
 
     function _toTokens(uint256 assets) internal view returns (uint256) {
         require(!_payingLiquidator, Reentrancy());
         uint256 receipts = cash();
         require(assets <= receipts, InsufficientCash());
-        uint256 supply = totalSupply;
-        return assets != 0 && receipts < supply ? UtilsLib.mulDivUp(assets, supply, receipts) : assets;
+        uint256 claims = totalReported - burned;
+        return assets != 0 && receipts < claims ? UtilsLib.mulDivUp(assets, claims, receipts) : assets;
+    }
+
+    function _burn(address from, uint256 amount) internal {
+        _debit(from, amount);
+        burned += amount;
+        emit Transfer(from, address(0), amount);
     }
 
     function _transfer(address from, address to, uint256 amount) internal {

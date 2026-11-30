@@ -32,6 +32,7 @@ contract ReceivableTokenFactory is IReceivableTokenFactory {
         string memory name,
         string memory symbol,
         bytes32 root,
+        uint256 totalReported,
         uint256 nonce,
         Signature calldata signature
     ) external returns (address) {
@@ -45,6 +46,7 @@ contract ReceivableTokenFactory is IReceivableTokenFactory {
                 keccak256(bytes(name)),
                 keccak256(bytes(symbol)),
                 root,
+                totalReported,
                 nonce
             )
         );
@@ -55,12 +57,13 @@ contract ReceivableTokenFactory is IReceivableTokenFactory {
         require(recovered != address(0) && recovered == signer, InvalidSignature());
 
         bytes32 salt = keccak256(abi.encode(signer, nonce));
-        address newReceivableToken =
-            address(new ReceivableToken{salt: salt}(midnight, asset, whitelister, signer, name, symbol, root));
+        address newReceivableToken = address(
+            new ReceivableToken{salt: salt}(midnight, asset, whitelister, signer, name, symbol, root, totalReported)
+        );
 
         isReceivableToken[newReceivableToken] = true;
         emit CreateReceivableToken(
-            signer, asset, newReceivableToken, whitelister, name, symbol, root, nonce, msg.sender
+            signer, asset, newReceivableToken, whitelister, name, symbol, root, totalReported, nonce, msg.sender
         );
 
         return newReceivableToken;

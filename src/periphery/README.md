@@ -49,11 +49,11 @@ Calldata is limited to 1,000,000 bytes.
 ### `ReceivableToken`
 
 An ERC-20 claim on receipts paid to the token contract that can be used as collateral on Midnight.
-After a single settlement, holders redeem a pro-rata share of the assets held, rounded down and capped at one asset unit per token.
-To share a shortfall across all claims, mint them before the first redemption. Redeeming before settlement can burn tokens for no assets.
+After a single settlement, the redemption rate divides the assets held by the reported claims not yet redeemed, including unminted claims.
+Payouts round down and cap at one asset unit per token. Redeeming before settlement can burn tokens for no assets.
 
-Accounts mint up to the allowances in a single Merkle report, whose root is fixed at deployment.
-Excess receipts can only be withdrawn by minting within the remaining allowances and redeeming.
+Accounts mint up to the allowances in a single Merkle report, whose root and total are fixed at deployment.
+Assets above the reported total are not redeemable.
 Only whitelisted accounts can receive nonzero transfers. Midnight and the token contract are always whitelisted.
 The immutable whitelister can permanently whitelist an account with `whitelist(account)`, which emits `Whitelist` on every successful call.
 A successful `mint` permanently whitelists the caller and emits `Whitelist` only when first recording the caller.
@@ -64,8 +64,9 @@ Liquidators can use the token as both receiver and callback if the seized tokens
 ### `ReceivableTokenFactory`
 
 Deploys `ReceivableToken`s with `CREATE2` from EIP-712 signed parameters and records them in `isReceivableToken`.
-Each token uses the factory's Midnight address, with `signer`, `whitelister`, and the Merkle root fixed at deployment.
-The factory verifies a `signer` signature over `(whitelister, asset, name, symbol, root, nonce)` bound to `(chainId, factory)`, enforces sequential `nonces[signer]`, and derives the `CREATE2` salt from `(signer, nonce)`.
+Each token uses the factory's Midnight address, with `signer`, `whitelister`, and the report fixed at deployment.
+The factory verifies a `signer` signature over `(whitelister, asset, name, symbol, root, totalReported, nonce)` bound to `(chainId, factory)`, enforces sequential `nonces[signer]`, and derives the `CREATE2` salt from `(signer, nonce)`.
+The signer attests that `totalReported` is the sum of the report's allowances; the factory does not verify the sum.
 Verifiers should check `isReceivableToken(token)` before trusting `token.signer()` or `token.midnight()`.
 
 ## Libraries
