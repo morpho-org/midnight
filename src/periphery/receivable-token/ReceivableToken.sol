@@ -152,7 +152,8 @@ contract ReceivableToken is IReceivableToken {
     /// @dev Burns `amount` tokens of the caller and sends their pro-rata assets to `receiver`.
     function redeem(uint256 amount, address receiver) external {
         uint256 assets = _toAssets(amount);
-        _burn(msg.sender, amount);
+        _debit(msg.sender, amount);
+        emit Transfer(msg.sender, address(0), amount);
         emit Redeem(msg.sender, receiver, amount, assets);
         SafeTransferLib.safeTransfer(asset, receiver, assets);
     }
@@ -180,7 +181,8 @@ contract ReceivableToken is IReceivableToken {
 
         uint256 assets = _toAssets(seizedAssets);
         require(repaidUnits <= assets, InvalidLiquidation());
-        _burn(address(this), seizedAssets);
+        _debit(address(this), seizedAssets);
+        emit Transfer(address(this), address(0), seizedAssets);
         emit RedeemSeized(caller, id, borrower, seizedAssets, repaidUnits, assets);
 
         ERC20Lib.safeApprove(asset, midnight, repaidUnits);
@@ -203,7 +205,8 @@ contract ReceivableToken is IReceivableToken {
         uint256 tokens = _toTokens(units);
 
         IMidnight(midnight).withdrawCollateral(market, collateralIndex, tokens, onBehalf, address(this));
-        _burn(address(this), tokens);
+        _debit(address(this), tokens);
+        emit Transfer(address(this), address(0), tokens);
         emit RedeemRepaid(id, onBehalf, units, tokens);
 
         ERC20Lib.safeApprove(asset, midnight, units);
@@ -257,11 +260,6 @@ contract ReceivableToken is IReceivableToken {
             assets != 0 && settledAssets < totalReported
                 ? UtilsLib.mulDivUp(assets, totalReported, settledAssets)
                 : assets;
-    }
-
-    function _burn(address from, uint256 amount) internal {
-        _debit(from, amount);
-        emit Transfer(from, address(0), amount);
     }
 
     function _transfer(address from, address to, uint256 amount) internal {
