@@ -49,12 +49,12 @@ Calldata is limited to 1,000,000 bytes.
 ### `ReceivableToken`
 
 An ERC-20 claim on receipts paid to the token contract that can be used as collateral on Midnight.
-After a single settlement, the redemption rate divides the assets held by the reported claims not yet redeemed, including unminted claims.
-Payouts round down and cap at one asset unit per token. Redeeming before settlement can burn tokens for no assets.
+The whitelister approves the receipts and deposits them by calling `settle(assets)` once. Settlement fixes the redemption rate at the assets deposited divided by the total reported claims, including unminted claims.
+The deposit cannot exceed the reported total, so the rate is at most one asset unit per token. Payouts round down. Direct transfers before or after settlement do not count.
+Direct redemptions and the repayment and liquidation callbacks revert before settlement.
 Assets with reentrant transfer hooks are not supported.
 
-Accounts mint up to the allowances in a single Merkle report, whose root and total are fixed at deployment.
-Assets above the reported total are not redeemable.
+Accounts can mint before or after settlement, within the allowances in a single Merkle report whose root and total are fixed at deployment.
 Only whitelisted accounts can receive nonzero transfers. Midnight and the token contract are always whitelisted.
 The immutable whitelister can permanently whitelist an account with `whitelist(account)`, which emits `Whitelist` on every successful call.
 A successful `mint` permanently whitelists the caller and emits `Whitelist` only when first recording the caller.

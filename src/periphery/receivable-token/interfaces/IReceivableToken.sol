@@ -7,6 +7,7 @@ import {ILiquidateCallback, IRepayCallback} from "../../../interfaces/ICallbacks
 
 interface IReceivableToken is IERC20, ILiquidateCallback, IRepayCallback {
     /// ERRORS ///
+    error AlreadySettled();
     error ExceedsReceivables();
     error InsufficientAllowance();
     error InsufficientBalance();
@@ -15,6 +16,7 @@ interface IReceivableToken is IERC20, ILiquidateCallback, IRepayCallback {
     error InvalidProof();
     error InvalidRepayment();
     error NotMidnight();
+    error NotSettled();
     error NotWhitelisted();
     error NotWhitelister();
 
@@ -24,6 +26,7 @@ interface IReceivableToken is IERC20, ILiquidateCallback, IRepayCallback {
     event Approval(address indexed owner, address indexed spender, uint256 value);
     event Constructor(address indexed midnight, address indexed asset, address whitelister, address signer, string name, string symbol, uint8 decimals, bytes32 root, uint256 totalReported);
     event Whitelist(address indexed account);
+    event Settle(address indexed caller, uint256 assets);
     event Mint(address indexed account, uint256 amount, uint256 reported);
     event Redeem(address indexed caller, address indexed receiver, uint256 tokens, uint256 assets);
     event RedeemSeized(address indexed caller, bytes32 indexed id, address indexed borrower, uint256 tokens, uint256 repaidUnits, uint256 assets);
@@ -41,15 +44,17 @@ interface IReceivableToken is IERC20, ILiquidateCallback, IRepayCallback {
     function isWhitelisted(address account) external view returns (bool);
     function root() external view returns (bytes32);
     function totalReported() external view returns (uint256);
-    function burned() external view returns (uint256);
+    function totalMinted() external view returns (uint256);
+    function settledAssets() external view returns (uint256);
+    function settled() external view returns (bool);
     function minted(address account) external view returns (uint256);
 
     /// VIEW FUNCTIONS ///
     function totalSupply() external view returns (uint256);
-    function cash() external view returns (uint256);
 
     /// FUNCTIONS ///
     function whitelist(address account) external;
+    function settle(uint256 assets) external;
     function mint(uint256 amount, uint256 reported, bytes32[] memory proof) external;
     function redeem(uint256 amount, address receiver) external;
     // forgefmt: disable-end

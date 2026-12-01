@@ -14,17 +14,17 @@ import {IReceivableToken} from "./interfaces/IReceivableToken.sol";
 /// @dev Claims on the receipts paid to this contract, meant to be used as collateral on Midnight.
 ///
 /// RECEIPTS
-/// @dev Receipts are paid in a single settlement by transferring the asset directly to this contract.
+/// @dev The whitelister approves the receipts and deposits them by calling `settle` once.
+/// Direct transfers do not count toward settlement.
 /// @dev Assets with reentrant transfer hooks are not supported.
 ///
 /// REPORT
 /// @dev The immutable `root` commits to a report of `(account, reported)` leaves, where `reported` is the cumulative
-/// amount that `account` may mint. The signed `totalReported` is the sum of the report's allowances.
+/// amount that `account` may mint before or after settlement. The signed `totalReported` is the sum of the allowances.
 ///
 /// REDEMPTIONS
-/// @dev Tokens redeem at the ratio of assets held to reported claims not yet redeemed, including unminted claims.
-/// Payouts are capped at one asset unit per token and rounded down.
-/// Redeeming before settlement can burn tokens for no assets.
+/// @dev Settlement fixes the rate at the assets deposited divided by `totalReported`, at most one asset unit per token.
+/// Payouts round down. Direct redemption and both redemption callbacks revert before settlement.
 ///
 /// HOLDERS
 /// @dev Whitelisted accounts are Midnight, this contract, accounts the whitelister adds via `whitelist`, and
@@ -38,7 +38,7 @@ import {IReceivableToken} from "./interfaces/IReceivableToken.sol";
 /// @dev Liquidators need no token whitelisting through this contract's liquidate callback; the market's liquidator
 /// gate still applies. A liquidator calls Midnight's
 /// liquidate with this contract as `receiver` and `callback`. Midnight transfers the seized tokens here, then calls
-/// onLiquidate, which burns them at the redemption rate. It approves Midnight for the repaid units and sends the
+/// onLiquidate, which burns them at the settlement rate. It approves Midnight for the repaid units and sends the
 /// remaining assets to the liquidator, who never holds the token.
 /// @dev The liquidation reverts if the redeemed assets do not cover the repaid units.
 /// @dev The callback only works on markets whose loan token is the asset. On other markets, only whitelisted
@@ -47,17 +47,18 @@ import {IReceivableToken} from "./interfaces/IReceivableToken.sol";
 /// USAGE
 /// @dev Accounts with an allowance mint tokens and can sell them, or supply them as collateral on any Midnight market
 /// that lists them and sell debt against them. Borrowers can repay directly with loan tokens or through this
-/// contract's repay callback once the receipts are in. Liquidators can liquidate undercollateralized positions,
+/// contract's repay callback after settlement. Liquidators can liquidate undercollateralized positions,
 /// or positions with debt after maturity, subject to Midnight's liquidation lock and the market's liquidator gate.
 /// @dev The borrower first authorizes this contract on Midnight, then calls repay with this contract as `callback`
 /// and the ABI-encoded collateral index as data. onRepay withdraws and burns enough of the borrower's tokens at
 /// the redemption rate, rounding up, and approves Midnight for the repaid units. No explicit whitelisting is needed.
-/// The callback only works on markets whose loan token is the asset and reverts if there is not enough cash.
+/// The callback only works on markets whose loan token is the asset.
 /// @dev A partial repayment reverts if withdrawing the redeemed collateral leaves the position unhealthy.
 ///
 /// TRUST
 /// @dev The report fixes who may mint and how much. Holders trust `signer` (verified by the factory over all
-/// deployment parameters), `whitelister` to whitelist other holders, and the payers to pay the receivables.
+/// deployment parameters), `whitelister` to whitelist other holders and settle after receipts arrive, and the payers
+/// to pay the receivables.
 /// @dev `midnight` and `signer` are only guaranteed for tokens registered in `ReceivableTokenFactory.isReceivableToken`.
 contract ReceivableToken is IReceivableToken {
     /// STORAGE ///
@@ -73,7 +74,9 @@ contract ReceivableToken is IReceivableToken {
     string public symbol;
     mapping(address account => bool) internal _isWhitelisted;
     uint256 public totalSupply;
-    uint256 public burned;
+    uint256 public totalMinted;
+    uint256 public settledAssets;
+    bool public settled;
     mapping(address account => uint256) public balanceOf;
     mapping(address owner => mapping(address spender => uint256)) public allowance;
     /// @dev Total tokens minted by the account.
@@ -103,13 +106,24 @@ contract ReceivableToken is IReceivableToken {
         emit Constructor(_midnight, _asset, _whitelister, _signer, _name, _symbol, decimals, _root, _totalReported);
     }
 
-    /// WHITELISTER FUNCTION ///
+    /// WHITELISTER FUNCTIONS ///
 
     /// @dev Whitelists `account` permanently. Emits `Whitelist` even if the account is already whitelisted.
     function whitelist(address account) external {
         require(msg.sender == whitelister, NotWhitelister());
         _isWhitelisted[account] = true;
         emit Whitelist(account);
+    }
+
+    /// @dev Pulls `assets` from the whitelister and fixes the redemption rate.
+    function settle(uint256 assets) external {
+        require(msg.sender == whitelister, NotWhitelister());
+        require(!settled, AlreadySettled());
+        require(assets <= totalReported, ExceedsReceivables());
+        settledAssets = assets;
+        settled = true;
+        emit Settle(msg.sender, assets);
+        SafeTransferLib.safeTransferFrom(asset, msg.sender, address(this), assets);
     }
 
     /// MINTER FUNCTIONS ///
@@ -121,7 +135,8 @@ contract ReceivableToken is IReceivableToken {
         require(MerkleProofLib.verify(proof, root, leaf), InvalidProof());
         uint256 newMinted = minted[msg.sender] + amount;
         require(newMinted <= reported, ExceedsReceivables());
-        require(amount <= totalReported - burned - totalSupply, ExceedsReceivables());
+        require(amount <= totalReported - totalMinted, ExceedsReceivables());
+        totalMinted += amount;
         minted[msg.sender] = newMinted;
 
         if (!_isWhitelisted[msg.sender]) {
@@ -189,7 +204,6 @@ contract ReceivableToken is IReceivableToken {
         require(market.loanToken == asset, InvalidRepayment());
         uint256 tokens = _toTokens(units);
 
-        // forge-lint: disable-next-item(reentrancy-no-eth) Midnight only reads the oracle and transfers this token.
         IMidnight(midnight).withdrawCollateral(market, collateralIndex, tokens, onBehalf, address(this));
         _burn(address(this), tokens);
         emit RedeemRepaid(id, onBehalf, units, tokens);
@@ -203,11 +217,6 @@ contract ReceivableToken is IReceivableToken {
     /// @dev Midnight and this contract are always whitelisted; other accounts are whitelisted via `whitelist` or `mint`.
     function isWhitelisted(address account) public view returns (bool) {
         return account == midnight || account == address(this) || _isWhitelisted[account];
-    }
-
-    /// @dev Receipts held by the contract.
-    function cash() public view returns (uint256) {
-        return IERC20(asset).balanceOf(address(this));
     }
 
     /// ERC20 ///
@@ -239,21 +248,21 @@ contract ReceivableToken is IReceivableToken {
     /// HELPERS ///
 
     function _toAssets(uint256 tokens) internal view returns (uint256) {
-        uint256 receipts = cash();
-        uint256 claims = totalReported - burned;
-        return receipts < claims ? UtilsLib.mulDivDown(tokens, receipts, claims) : tokens;
+        require(settled, NotSettled());
+        return settledAssets < totalReported ? UtilsLib.mulDivDown(tokens, settledAssets, totalReported) : tokens;
     }
 
     function _toTokens(uint256 assets) internal view returns (uint256) {
-        uint256 receipts = cash();
-        require(assets <= receipts, InsufficientCash());
-        uint256 claims = totalReported - burned;
-        return assets != 0 && receipts < claims ? UtilsLib.mulDivUp(assets, claims, receipts) : assets;
+        require(settled, NotSettled());
+        require(assets <= settledAssets, InsufficientCash());
+        return
+            assets != 0 && settledAssets < totalReported
+                ? UtilsLib.mulDivUp(assets, totalReported, settledAssets)
+                : assets;
     }
 
     function _burn(address from, uint256 amount) internal {
         _debit(from, amount);
-        burned += amount;
         emit Transfer(from, address(0), amount);
     }
 

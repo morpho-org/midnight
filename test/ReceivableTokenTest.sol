@@ -188,10 +188,19 @@ contract ReceivableTokenTest is BaseTest {
         token.whitelist(liquidator);
     }
 
-    /// @dev Receipts are plain transfers to the token.
     function _pay(IReceivableToken _token, uint256 amount) internal {
         vm.prank(payer);
         SafeTransferLib.safeTransfer(address(loanToken), address(_token), amount);
+    }
+
+    function _settle(IReceivableToken _token, uint256 amount) internal {
+        address whitelister = _token.whitelister();
+        vm.prank(payer);
+        SafeTransferLib.safeTransfer(address(loanToken), whitelister, amount);
+        vm.startPrank(whitelister);
+        ERC20Lib.safeApprove(address(loanToken), address(_token), amount);
+        _token.settle(amount);
+        vm.stopPrank();
     }
 
     /// FACTORY ///
@@ -515,10 +524,10 @@ contract ReceivableTokenTest is BaseTest {
 
     function testRedeemingDoesNotRestoreMintingCapacity() public {
         _mint(REPORTED);
-        _pay(token, TOTAL_REPORTED + 1);
+        _settle(token, TOTAL_REPORTED);
         vm.prank(minter);
         token.redeem(REPORTED, minter);
-        assertEq(token.cash(), LENDER_REPORTED + 1, "cash reserved for unminted claims plus excess");
+        assertEq(loanToken.balanceOf(address(token)), LENDER_REPORTED, "cash reserved for unminted claims");
         vm.expectRevert(IReceivableToken.ExceedsReceivables.selector);
         _mint(1);
     }
@@ -569,11 +578,50 @@ contract ReceivableTokenTest is BaseTest {
         assertFalse(token.isWhitelisted(stranger), "stranger not whitelisted");
     }
 
-    /// EXCESS RECEIPTS ///
+    /// SETTLEMENT ///
+
+    function testSettlePullsAssetsFromWhitelister() public {
+        uint256 assets = 42e18;
+        deal(address(loanToken), minter, assets);
+        assertFalse(token.settled(), "initially unsettled");
+
+        vm.startPrank(minter);
+        ERC20Lib.safeApprove(address(loanToken), address(token), assets);
+        vm.expectEmit(address(token));
+        emit IReceivableToken.Settle(minter, assets);
+        token.settle(assets);
+        vm.stopPrank();
+
+        assertTrue(token.settled(), "settled");
+        assertEq(token.settledAssets(), assets, "settlement amount");
+        assertEq(loanToken.balanceOf(minter), 0, "deposit pulled");
+        assertEq(loanToken.balanceOf(address(token)), assets, "deposit received");
+    }
+
+    function testSettleOnlyWhitelister() public {
+        vm.prank(stranger);
+        vm.expectRevert(IReceivableToken.NotWhitelister.selector);
+        token.settle(0);
+    }
+
+    function testSettleOnlyOnceEvenWithZeroAssets() public {
+        _settle(token, 0);
+        vm.prank(minter);
+        vm.expectRevert(IReceivableToken.AlreadySettled.selector);
+        token.settle(0);
+    }
+
+    function testSettleCannotExceedReportedTotal() public {
+        vm.prank(minter);
+        vm.expectRevert(IReceivableToken.ExceedsReceivables.selector);
+        token.settle(TOTAL_REPORTED + 1);
+        assertFalse(token.settled(), "still unsettled");
+    }
 
     function testExcessReceiptsDoNotRaiseRedemptionAbovePar() public {
         _mint(300e18);
-        _pay(token, TOTAL_REPORTED + 200e18);
+        _pay(token, 200e18);
+        _settle(token, TOTAL_REPORTED);
 
         vm.prank(minter);
         token.redeem(100e18, minter);
@@ -584,7 +632,7 @@ contract ReceivableTokenTest is BaseTest {
         vm.prank(minter);
         token.redeem(200e18, minter);
         assertEq(loanToken.balanceOf(minter), 300e18, "redeemed at par");
-        assertEq(token.cash(), TOTAL_REPORTED - 100e18, "cash left");
+        assertEq(loanToken.balanceOf(address(token)), TOTAL_REPORTED - 100e18, "cash left");
         assertEq(token.totalSupply(), 200e18, "supply");
 
         _mint(500e18);
@@ -594,18 +642,41 @@ contract ReceivableTokenTest is BaseTest {
         token.redeem(700e18, minter);
         vm.prank(lender);
         token.redeem(LENDER_REPORTED, lender);
-        assertEq(token.burned(), TOTAL_REPORTED, "all claims redeemed");
-        assertEq(token.cash(), 200e18, "excess remains");
+        assertEq(token.totalMinted(), TOTAL_REPORTED, "cumulative minting unchanged");
+        assertEq(loanToken.balanceOf(address(token)), 200e18, "excess remains");
     }
 
     /// REDEEM ///
+
+    function testRedeemBeforeSettlement() public {
+        _mint(1);
+        vm.prank(minter);
+        vm.expectRevert(IReceivableToken.NotSettled.selector);
+        token.redeem(1, minter);
+        assertEq(token.balanceOf(minter), 1, "no burn");
+    }
+
+    function testDirectTransfersDoNotChangeShortfallRedemptionRate() public {
+        _mint(100e18);
+        _pay(token, TOTAL_REPORTED);
+        _settle(token, TOTAL_REPORTED / 2);
+
+        vm.prank(minter);
+        token.redeem(50e18, minter);
+        assertEq(loanToken.balanceOf(minter), 25e18, "transfer before settlement ignored");
+
+        _pay(token, 100e18);
+        vm.prank(minter);
+        token.redeem(50e18, minter);
+        assertEq(loanToken.balanceOf(minter), 50e18, "transfer after settlement ignored");
+    }
 
     function testRedeemAtFace(uint256 amount) public {
         amount = bound(amount, 1, REPORTED);
         _mint(amount);
         vm.prank(minter);
         token.transfer(lender, amount);
-        _pay(token, TOTAL_REPORTED);
+        _settle(token, TOTAL_REPORTED);
 
         vm.expectEmit(address(token));
         emit IReceivableToken.Transfer(lender, address(0), amount);
@@ -616,7 +687,7 @@ contract ReceivableTokenTest is BaseTest {
 
         assertEq(loanToken.balanceOf(lender), 10 * REPORTED + amount, "lender cash");
         assertEq(token.totalSupply(), 0, "supply");
-        assertEq(token.cash(), TOTAL_REPORTED - amount, "cash");
+        assertEq(loanToken.balanceOf(address(token)), TOTAL_REPORTED - amount, "cash");
     }
 
     function testRedeemShortfallInEitherOrder(bool lenderFirst) public {
@@ -626,7 +697,7 @@ contract ReceivableTokenTest is BaseTest {
         token.mint(LENDER_REPORTED, LENDER_REPORTED, lenderProof);
         vm.prank(minter);
         token.transfer(lender, REPORTED - shares);
-        _pay(token, 60e18);
+        _settle(token, 60e18);
 
         address first = lenderFirst ? lender : minter;
         address second = lenderFirst ? minter : lender;
@@ -635,13 +706,13 @@ contract ReceivableTokenTest is BaseTest {
         emit IReceivableToken.Redeem(first, first, shares, 30e18);
         vm.prank(first);
         token.redeem(shares, first);
-        assertEq(token.cash(), 30e18, "cash left for the other holder");
+        assertEq(loanToken.balanceOf(address(token)), 30e18, "cash left for the other holder");
         vm.prank(second);
         token.redeem(shares, second);
 
         assertEq(loanToken.balanceOf(minter), 30e18, "minter assets");
         assertEq(loanToken.balanceOf(lender), lenderBalance + 30e18, "lender assets");
-        assertEq(token.cash(), 0, "all assets redeemed");
+        assertEq(loanToken.balanceOf(address(token)), 0, "all assets redeemed");
         assertEq(token.totalSupply(), 0, "all tokens burned");
     }
 
@@ -653,7 +724,7 @@ contract ReceivableTokenTest is BaseTest {
             IReceivableToken(_createToken(signer, signerKey, minter, address(loanToken), "Claim", "CLM", root, 100));
         bytes32[] memory claimProof = new bytes32[](1);
         claimProof[0] = lenderLeaf;
-        _pay(claim, 50);
+        _settle(claim, 50);
 
         vm.startPrank(minter);
         claim.mint(50, 50, claimProof);
@@ -661,7 +732,7 @@ contract ReceivableTokenTest is BaseTest {
         vm.stopPrank();
         assertEq(loanToken.balanceOf(minter), 25, "first claimant assets");
         assertEq(claim.totalSupply(), 0, "no minted claims left");
-        assertEq(claim.cash(), 25, "cash reserved for the unminted claim");
+        assertEq(loanToken.balanceOf(address(claim)), 25, "cash reserved for the unminted claim");
 
         uint256 lenderBalance = loanToken.balanceOf(lender);
         claimProof[0] = minterLeaf;
@@ -670,19 +741,20 @@ contract ReceivableTokenTest is BaseTest {
         claim.redeem(50, lender);
         vm.stopPrank();
         assertEq(loanToken.balanceOf(lender) - lenderBalance, 25, "second claimant assets");
-        assertEq(claim.burned(), 100, "all claims redeemed");
-        assertEq(claim.cash(), 0, "no cash left");
+        assertEq(claim.totalMinted(), 100, "cumulative minting unchanged");
+        assertEq(loanToken.balanceOf(address(claim)), 0, "no cash left");
     }
 
     function testMintCannotExceedReportedTotalAfterRedemption() public {
         IReceivableToken claim = IReceivableToken(
             _createToken(signer, signerKey, minter, address(loanToken), "Claim", "CLM", token.root(), REPORTED)
         );
-        _pay(claim, REPORTED);
+        _settle(claim, REPORTED);
         vm.startPrank(minter);
         claim.mint(REPORTED, REPORTED, proof);
         claim.redeem(1, minter);
         vm.stopPrank();
+        assertEq(claim.totalMinted(), REPORTED, "redemption does not reduce cumulative minting");
 
         vm.prank(lender);
         vm.expectRevert(IReceivableToken.ExceedsReceivables.selector);
@@ -692,15 +764,16 @@ contract ReceivableTokenTest is BaseTest {
     function testRedeemRoundsAssetsDown() public {
         _mint(3);
         uint256 settlement = TOTAL_REPORTED * 2 / 3;
-        _pay(token, settlement);
+        _settle(token, settlement);
         vm.prank(minter);
         token.redeem(2, minter);
         assertEq(loanToken.balanceOf(minter), 1, "assets rounded down");
-        assertEq(token.cash(), settlement - 1, "cash left");
+        assertEq(loanToken.balanceOf(address(token)), settlement - 1, "cash left");
     }
 
     function testRedeemWithNoCash() public {
         _mint(1);
+        _settle(token, 0);
         vm.prank(minter);
         token.redeem(1, minter);
         assertEq(loanToken.balanceOf(minter), 0, "no assets received");
@@ -708,6 +781,7 @@ contract ReceivableTokenTest is BaseTest {
     }
 
     function testRedeemZeroWithNoSupply() public {
+        _settle(token, 0);
         vm.prank(minter);
         token.redeem(0, minter);
         assertEq(loanToken.balanceOf(minter), 0, "no assets received");
@@ -716,7 +790,7 @@ contract ReceivableTokenTest is BaseTest {
 
     function testRedeemInsufficientBalance() public {
         _mint(1);
-        _pay(token, 2);
+        _settle(token, 2);
         vm.prank(minter);
         vm.expectRevert(IReceivableToken.InsufficientBalance.selector);
         token.redeem(2, minter);
@@ -829,7 +903,7 @@ contract ReceivableTokenTest is BaseTest {
         assertEq(midnight.collateral(id, minter, 0), collateral - units, "remaining collateral");
         assertEq(token.balanceOf(address(token)), 0, "tokens burned");
         assertEq(token.totalSupply(), collateral - units, "supply");
-        assertEq(token.cash(), TOTAL_REPORTED - units, "cash");
+        assertEq(loanToken.balanceOf(address(token)), TOTAL_REPORTED - units, "cash");
         assertEq(loanToken.balanceOf(minter), balanceBefore, "borrower assets untouched");
         assertEq(loanToken.allowance(address(token), address(midnight)), 0, "approval spent");
         assertEq(midnight.withdrawable(id), units, "withdrawable");
@@ -852,7 +926,7 @@ contract ReceivableTokenTest is BaseTest {
         bytes32 id = toId(market);
         uint256 units = 600e18;
         uint256 collateral = _borrow(market, units);
-        _pay(token, TOTAL_REPORTED - 1);
+        _settle(token, TOTAL_REPORTED - 1);
         _authorizeRepay();
 
         uint256 burned = units + 1;
@@ -863,8 +937,8 @@ contract ReceivableTokenTest is BaseTest {
         assertEq(midnight.debt(id, minter), 0, "debt repaid");
         assertEq(midnight.collateral(id, minter, 0), collateral - burned, "remaining collateral");
         assertEq(token.totalSupply(), collateral - burned, "supply");
-        assertEq(token.cash(), TOTAL_REPORTED - 1 - units, "cash");
-        assertEq(token.burned(), burned, "reported claims redeemed");
+        assertEq(loanToken.balanceOf(address(token)), TOTAL_REPORTED - 1 - units, "cash");
+        assertEq(token.totalMinted(), collateral, "cumulative minting unchanged");
     }
 
     function testOnRepayOnlyMidnight() public {
@@ -889,12 +963,23 @@ contract ReceivableTokenTest is BaseTest {
 
     function testOnRepayInsufficientCash() public {
         Market memory market = _market(LLTV);
-        (uint256 units,) = _borrowAndPay(market);
+        uint256 units = 600e18;
+        _borrow(market, units);
+        _settle(token, units - 1);
+        _pay(token, 1);
         _authorizeRepay();
-        deal(address(loanToken), address(token), units - 1);
         vm.expectRevert(IReceivableToken.InsufficientCash.selector);
         _repayThroughToken(market, units);
         assertEq(midnight.debt(toId(market), minter), units, "debt unchanged");
+    }
+
+    function testOnRepayBeforeSettlement() public {
+        Market memory market = _market(LLTV);
+        uint256 units = 600e18;
+        _borrow(market, units);
+        _authorizeRepay();
+        vm.expectRevert(IReceivableToken.NotSettled.selector);
+        _repayThroughToken(market, units);
     }
 
     function testOnRepayMalformedData() public {
@@ -922,7 +1007,7 @@ contract ReceivableTokenTest is BaseTest {
         vm.prank(minter);
         midnight.supplyCollateral(market, 0, collateral, stranger);
         take(units, stranger, _buyOffer(market));
-        _pay(token, TOTAL_REPORTED);
+        _settle(token, TOTAL_REPORTED);
         vm.prank(stranger);
         midnight.setIsAuthorized(address(token), true, stranger);
         assertFalse(token.isWhitelisted(stranger), "borrower has no whitelist leaf");
@@ -938,9 +1023,10 @@ contract ReceivableTokenTest is BaseTest {
 
     function testOnRepayZeroUnits() public {
         Market memory market = _market();
+        _settle(token, 0);
         _authorizeRepay();
         _repayThroughToken(market, 0);
-        assertEq(token.cash(), 0, "no cash needed");
+        assertEq(loanToken.balanceOf(address(token)), 0, "no cash needed");
     }
 
     /// LIQUIDATIONS ///
@@ -952,7 +1038,7 @@ contract ReceivableTokenTest is BaseTest {
 
     function _borrowAndPay(Market memory market, uint256 units) internal returns (uint256, uint256 collateral) {
         collateral = _borrow(market, units);
-        _pay(token, TOTAL_REPORTED);
+        _settle(token, TOTAL_REPORTED);
         return (units, collateral);
     }
 
@@ -992,7 +1078,7 @@ contract ReceivableTokenTest is BaseTest {
         assertEq(token.balanceOf(address(token)), 0, "seized tokens burned");
         assertEq(token.balanceOf(stranger), 0, "liquidator holds no token");
         assertEq(token.totalSupply(), collateral - seized, "supply");
-        assertEq(token.cash(), TOTAL_REPORTED - seized, "cash backs the remaining claims");
+        assertEq(loanToken.balanceOf(address(token)), TOTAL_REPORTED - seized, "cash backs the remaining claims");
         assertEq(loanToken.allowance(address(token), address(midnight)), 0, "allowance spent");
         assertEq(midnight.withdrawable(id), units, "lender can withdraw");
     }
@@ -1002,7 +1088,7 @@ contract ReceivableTokenTest is BaseTest {
         bytes32 id = toId(market);
         uint256 units = 600e18;
         uint256 collateral = _borrow(market, units);
-        _pay(token, TOTAL_REPORTED - 1);
+        _settle(token, TOTAL_REPORTED - 1);
         vm.warp(maturity + 1 hours);
 
         uint256 seized = units.mulDivDown(maxLif(LLTV, LIQUIDATION_CURSOR), WAD);
@@ -1014,8 +1100,8 @@ contract ReceivableTokenTest is BaseTest {
         assertEq(midnight.debt(id, minter), 0, "debt repaid");
         assertEq(loanToken.balanceOf(stranger), assets - units, "liquidator profit");
         assertEq(token.totalSupply(), collateral - seized, "supply");
-        assertEq(token.cash(), TOTAL_REPORTED - 1 - assets, "cash");
-        assertEq(token.burned(), seized, "reported claims redeemed");
+        assertEq(loanToken.balanceOf(address(token)), TOTAL_REPORTED - 1 - assets, "cash");
+        assertEq(token.totalMinted(), collateral, "cumulative minting unchanged");
     }
 
     function testNonWhitelistedLiquidatorCannotKeepCollateral() public {
@@ -1093,14 +1179,23 @@ contract ReceivableTokenTest is BaseTest {
         _liquidateThroughToken(market, units);
     }
 
-    function testOnLiquidateRevertsWhenSeizedValueDoesNotCoverRepayment(bool settled) public {
+    function testOnLiquidateRevertsWhenSeizedValueDoesNotCoverRepayment() public {
         Market memory market = _market(LLTV);
         uint256 units = 600e18;
         _borrow(market, units);
-        if (settled) _pay(token, units);
+        _settle(token, units);
         vm.warp(maturity + 1 hours);
 
         vm.expectRevert(IReceivableToken.InvalidLiquidation.selector);
+        _liquidateThroughToken(market, units);
+    }
+
+    function testOnLiquidateBeforeSettlement() public {
+        Market memory market = _market(LLTV);
+        uint256 units = 600e18;
+        _borrow(market, units);
+        vm.warp(maturity + 1 hours);
+        vm.expectRevert(IReceivableToken.NotSettled.selector);
         _liquidateThroughToken(market, units);
     }
 
@@ -1168,8 +1263,8 @@ contract ReceivableTokenTest is BaseTest {
         assertEq(loanToken.balanceOf(minter), sellerAssets, "minter balance");
 
         // The receipts arrive, backing the collateral.
-        _pay(token, TOTAL_REPORTED);
-        assertEq(token.cash(), TOTAL_REPORTED, "cash");
+        _settle(token, TOTAL_REPORTED);
+        assertEq(loanToken.balanceOf(address(token)), TOTAL_REPORTED, "cash");
 
         // After maturity, a whitelisted liquidator repays the debt, seizes the collateral and redeems it at face.
         vm.warp(maturity + 1);
