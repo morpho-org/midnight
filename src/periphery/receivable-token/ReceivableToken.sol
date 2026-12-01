@@ -250,16 +250,13 @@ contract ReceivableToken is IReceivableToken {
 
     function _toAssets(uint256 tokens) internal view returns (uint256) {
         require(settled, NotSettled());
-        return settledAssets < totalReported ? UtilsLib.mulDivDown(tokens, settledAssets, totalReported) : tokens;
+        return UtilsLib.mulDivDown(tokens, settledAssets, totalReported);
     }
 
     function _toTokens(uint256 assets) internal view returns (uint256) {
         require(settled, NotSettled());
         require(assets <= settledAssets, InsufficientCash());
-        return
-            assets != 0 && settledAssets < totalReported
-                ? UtilsLib.mulDivUp(assets, totalReported, settledAssets)
-                : assets;
+        return assets == 0 ? 0 : UtilsLib.mulDivUp(assets, totalReported, settledAssets);
     }
 
     function _transfer(address from, address to, uint256 amount) internal {
