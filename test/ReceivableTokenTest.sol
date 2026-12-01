@@ -88,17 +88,36 @@ contract ReceivableTokenTest is BaseTest {
         view
         returns (Signature memory)
     {
-        return _sign(key, chainId, vm.eip712HashStruct(SET_MINT_ALLOWANCE_TYPE, abi.encode(nonce, account, amount)));
+        return _sign(
+            factory, key, chainId, vm.eip712HashStruct(SET_MINT_ALLOWANCE_TYPE, abi.encode(nonce, account, amount))
+        );
     }
 
-    function _sign(uint256 key, uint256 chainId, bytes32 structHash) internal view returns (Signature memory) {
-        bytes32 domainSeparator = keccak256(abi.encode(keccak256(EIP712_DOMAIN_TYPE), chainId, address(factory)));
+    function _sign(IReceivableTokenFactory verifyingFactory, uint256 key, uint256 chainId, bytes32 structHash)
+        internal
+        pure
+        returns (Signature memory)
+    {
+        bytes32 domainSeparator =
+            keccak256(abi.encode(keccak256(EIP712_DOMAIN_TYPE), chainId, address(verifyingFactory)));
         bytes32 digest = keccak256(bytes.concat("\x19\x01", domainSeparator, structHash));
         (uint8 v, bytes32 r, bytes32 s) = vm.sign(key, digest);
         return Signature({v: v, r: r, s: s});
     }
 
     function _signCreate(
+        uint256 key,
+        uint256 chainId,
+        address whitelister,
+        string memory name,
+        string memory symbol,
+        uint256 nonce
+    ) internal view returns (Signature memory) {
+        return _signCreate(factory, key, chainId, whitelister, name, symbol, nonce);
+    }
+
+    function _signCreate(
+        IReceivableTokenFactory verifyingFactory,
         uint256 key,
         uint256 chainId,
         address whitelister,
@@ -116,7 +135,7 @@ contract ReceivableTokenTest is BaseTest {
                 nonce
             )
         );
-        return _sign(key, chainId, structHash);
+        return _sign(verifyingFactory, key, chainId, structHash);
     }
 
     function _createToken(
@@ -411,6 +430,33 @@ contract ReceivableTokenTest is BaseTest {
         otherReserved.setMintAllowance(minter, REPORTED, validSig);
         assertEq(reserved.remainingMintAllowance(minter), 0, "unset");
         assertEq(otherReserved.remainingMintAllowance(minter), 0, "other unset");
+    }
+
+    function testSetMintAllowanceRejectsCrossFactoryReplay() public {
+        IReceivableTokenFactory otherFactory =
+            IReceivableTokenFactory(deployCode("ReceivableTokenFactory.sol", abi.encode(address(midnight))));
+        uint256 nonce = token.nonce();
+        Signature memory createSignature =
+            _signCreate(otherFactory, signerKey, block.chainid, minter, "Receivable A", "rA", nonce);
+        IReceivableToken sameNonceToken = IReceivableToken(
+            otherFactory.createReceivableToken(
+                signer, minter, address(loanToken), "Receivable A", "rA", nonce, createSignature
+            )
+        );
+
+        Signature memory allowanceSignature = _signAllowance(signerKey, nonce, block.chainid, otherMinter, REPORTED);
+        token.setMintAllowance(otherMinter, REPORTED, allowanceSignature);
+        vm.expectRevert(IReceivableToken.InvalidSignature.selector);
+        sameNonceToken.setMintAllowance(otherMinter, REPORTED, allowanceSignature);
+
+        allowanceSignature = _sign(
+            otherFactory,
+            signerKey,
+            block.chainid,
+            vm.eip712HashStruct(SET_MINT_ALLOWANCE_TYPE, abi.encode(nonce, otherMinter, REPORTED))
+        );
+        sameNonceToken.setMintAllowance(otherMinter, REPORTED, allowanceSignature);
+        assertEq(sameNonceToken.remainingMintAllowance(otherMinter), REPORTED, "other factory allowance");
     }
 
     function testMulticallSetsMintAllowances() public {
