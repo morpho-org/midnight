@@ -642,7 +642,6 @@ contract ReceivableTokenTest is BaseTest {
         token.redeem(700e18, minter);
         vm.prank(lender);
         token.redeem(LENDER_REPORTED, lender);
-        assertEq(token.totalMinted(), TOTAL_REPORTED, "cumulative minting unchanged");
         assertEq(loanToken.balanceOf(address(token)), 200e18, "excess remains");
     }
 
@@ -741,24 +740,7 @@ contract ReceivableTokenTest is BaseTest {
         claim.redeem(50, lender);
         vm.stopPrank();
         assertEq(loanToken.balanceOf(lender) - lenderBalance, 25, "second claimant assets");
-        assertEq(claim.totalMinted(), 100, "cumulative minting unchanged");
         assertEq(loanToken.balanceOf(address(claim)), 0, "no cash left");
-    }
-
-    function testMintCannotExceedReportedTotalAfterRedemption() public {
-        IReceivableToken claim = IReceivableToken(
-            _createToken(signer, signerKey, minter, address(loanToken), "Claim", "CLM", token.root(), REPORTED)
-        );
-        _settle(claim, REPORTED);
-        vm.startPrank(minter);
-        claim.mint(REPORTED, REPORTED, proof);
-        claim.redeem(1, minter);
-        vm.stopPrank();
-        assertEq(claim.totalMinted(), REPORTED, "redemption does not reduce cumulative minting");
-
-        vm.prank(lender);
-        vm.expectRevert(IReceivableToken.ExceedsReceivables.selector);
-        claim.mint(1, LENDER_REPORTED, lenderProof);
     }
 
     function testRedeemRoundsAssetsDown() public {
@@ -938,7 +920,6 @@ contract ReceivableTokenTest is BaseTest {
         assertEq(midnight.collateral(id, minter, 0), collateral - burned, "remaining collateral");
         assertEq(token.totalSupply(), collateral - burned, "supply");
         assertEq(loanToken.balanceOf(address(token)), TOTAL_REPORTED - 1 - units, "cash");
-        assertEq(token.totalMinted(), collateral, "cumulative minting unchanged");
     }
 
     function testOnRepayOnlyMidnight() public {
@@ -1101,7 +1082,6 @@ contract ReceivableTokenTest is BaseTest {
         assertEq(loanToken.balanceOf(stranger), assets - units, "liquidator profit");
         assertEq(token.totalSupply(), collateral - seized, "supply");
         assertEq(loanToken.balanceOf(address(token)), TOTAL_REPORTED - 1 - assets, "cash");
-        assertEq(token.totalMinted(), collateral, "cumulative minting unchanged");
     }
 
     function testNonWhitelistedLiquidatorCannotKeepCollateral() public {

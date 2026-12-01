@@ -44,7 +44,6 @@ interface IReceivableToken is IERC20, ILiquidateCallback, IRepayCallback {
     function isWhitelisted(address account) external view returns (bool);
     function root() external view returns (bytes32);
     function totalReported() external view returns (uint256);
-    function totalMinted() external view returns (uint256);
     function settledAssets() external view returns (uint256);
     function settled() external view returns (bool);
     function minted(address account) external view returns (uint256);

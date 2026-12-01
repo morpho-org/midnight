@@ -20,7 +20,8 @@ import {IReceivableToken} from "./interfaces/IReceivableToken.sol";
 ///
 /// REPORT
 /// @dev The immutable `root` commits to a report of `(account, reported)` leaves, where `reported` is the cumulative
-/// amount that `account` may mint before or after settlement. The signed `totalReported` is the sum of the allowances.
+/// amount that `account` may mint before or after settlement. The signer attests that `totalReported` is the sum of
+/// the allowances; the contract does not verify the sum.
 ///
 /// REDEMPTIONS
 /// @dev Settlement fixes the rate at the assets deposited divided by `totalReported`, at most one asset unit per token.
@@ -74,7 +75,6 @@ contract ReceivableToken is IReceivableToken {
     string public symbol;
     mapping(address account => bool) internal _isWhitelisted;
     uint256 public totalSupply;
-    uint256 public totalMinted;
     uint256 public settledAssets;
     bool public settled;
     mapping(address account => uint256) public balanceOf;
@@ -135,8 +135,6 @@ contract ReceivableToken is IReceivableToken {
         require(MerkleProofLib.verify(proof, root, leaf), InvalidProof());
         uint256 newMinted = minted[msg.sender] + amount;
         require(newMinted <= reported, ExceedsReceivables());
-        require(amount <= totalReported - totalMinted, ExceedsReceivables());
-        totalMinted += amount;
         minted[msg.sender] = newMinted;
 
         if (!_isWhitelisted[msg.sender]) {
