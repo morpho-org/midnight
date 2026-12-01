@@ -4,10 +4,12 @@ pragma solidity ^0.8.0;
 
 import {IMorpho, MarketParams} from "../lib/morpho-blue/src/interfaces/IMorpho.sol";
 import {IMidnight, Offer, CollateralParams} from "../src/interfaces/IMidnight.sol";
+import {ISellCallback} from "../src/interfaces/ICallbacks.sol";
 import {CALLBACK_SUCCESS, ORACLE_PRICE_SCALE} from "../src/libraries/ConstantsLib.sol";
 import {MAX_TICK} from "../src/libraries/TickLib.sol";
 import {BlueSwapAndTake} from "../src/periphery/blue-swap-and-take/BlueSwapAndTake.sol";
 import {ISwapper} from "../src/periphery/blue-swap-and-take/interfaces/ISwapper.sol";
+import {ERC20Lib} from "../src/periphery/libraries/ERC20Lib.sol";
 import {IEcrecoverRatifier} from "../src/ratifiers/interfaces/IEcrecoverRatifier.sol";
 import {HashLib} from "../src/ratifiers/libraries/HashLib.sol";
 import {BaseTest, LLTV, LIQUIDATION_CURSOR} from "./BaseTest.sol";
@@ -77,7 +79,8 @@ contract BlueSwapAndTakeTest is BaseTest {
 
     function testBorrowAndRepayUsdtWithLenderUsdcOnBlue() public {
         vm.prank(borrower);
-        (uint256 buyerAssets, uint256 sellerAssets) = swapAndTake.fill(offer, proof, 100e6, swapper, route);
+        (uint256 buyerAssets, uint256 sellerAssets) =
+            swapAndTake.fill(offer, proof, 100e6, swapper, route, borrower, address(0), hex"");
         assertEq(buyerAssets, 50e6);
         assertEq(sellerAssets, 50e6);
         assertEq(usdc.balanceOf(address(blue)), 50e6);
@@ -99,11 +102,25 @@ contract BlueSwapAndTakeTest is BaseTest {
         assertEq(usdt.balanceOf(lender), 100e6);
     }
 
+    function testForwardsSellerCallbackAndReceiver() public {
+        address sellerCallback = makeAddr("sellerCallback");
+        bytes32 id = toId(offer.market);
+        bytes memory callData = abi.encodeCall(
+            ISellCallback.onSell, (id, offer.market, 50e6, 100e6, 0, borrower, otherBorrower, hex"1234")
+        );
+        vm.mockCall(sellerCallback, callData, abi.encode(CALLBACK_SUCCESS));
+        vm.expectCall(sellerCallback, callData);
+        vm.prank(borrower);
+        swapAndTake.fill(offer, proof, 100e6, swapper, route, otherBorrower, sellerCallback, hex"1234");
+        assertEq(usdt.balanceOf(otherBorrower), 50e6);
+        assertEq(midnight.debt(id, borrower), 100e6);
+    }
+
     function testBorrowerMustAuthorizeSwapAndTake() public {
         vm.startPrank(borrower);
         midnight.setIsAuthorized(address(swapAndTake), false, borrower);
         vm.expectRevert(IMidnight.TakerUnauthorized.selector);
-        swapAndTake.fill(offer, proof, 100e6, swapper, route);
+        swapAndTake.fill(offer, proof, 100e6, swapper, route, borrower, address(0), hex"");
         vm.stopPrank();
         assertEq(usdc.balanceOf(address(blue)), 100e6);
         assertEq(usdt.balanceOf(address(exchange)), 100e6);
@@ -114,7 +131,7 @@ contract BlueSwapAndTakeTest is BaseTest {
         offer.callbackData = abi.encode(swapAndTake, blueMarket, ORACLE_PRICE_SCALE / 2);
         vm.expectRevert(IEcrecoverRatifier.InvalidProof.selector);
         vm.prank(borrower);
-        swapAndTake.fill(offer, proof, 100e6, swapper, route);
+        swapAndTake.fill(offer, proof, 100e6, swapper, route, borrower, address(0), hex"");
         assertEq(usdc.balanceOf(address(blue)), 100e6);
     }
 
@@ -124,7 +141,7 @@ contract BlueSwapAndTakeTest is BaseTest {
         vm.mockCall(address(swapper), abi.encodePacked(ISwapper.onSwap.selector), abi.encode(CALLBACK_SUCCESS));
         vm.expectRevert(BlueSwapAndTake.InsufficientOutput.selector);
         vm.prank(borrower);
-        swapAndTake.fill(offer, proof, 100e6, swapper, route);
+        swapAndTake.fill(offer, proof, 100e6, swapper, route, borrower, address(0), hex"");
         assertEq(usdc.balanceOf(address(blue)), 100e6);
     }
 
@@ -135,5 +152,59 @@ contract BlueSwapAndTakeTest is BaseTest {
         assertEq(usdc.balanceOf(address(blue)), 100e6);
         assertEq(usdt.balanceOf(borrower), 50e6);
         assertEq(midnight.debt(toId(offer.market), borrower), 100e6);
+    }
+
+    function testZeroSwapperFillsQuotedSameTokenAmount() public {
+        offer.market.loanToken = address(usdc);
+        bytes32 root = HashLib.hashOffer(offer);
+        proof =
+            abi.encode(signature(root, privateKey[lender], address(ecrecoverRatifier), 0), root, 0, new bytes32[](0));
+        bytes32 id = toId(offer.market);
+        uint256 bound = swapAndTake.buyerAssetsBound(id, offer.market, lender, offer.callbackData);
+        assertEq(bound, 100e6);
+        collateralize(offer.market, borrower, 2 * bound);
+        vm.prank(lender);
+        usdc.approve(address(midnight), bound);
+        vm.prank(borrower);
+        (uint256 buyerAssets,) =
+            swapAndTake.fill(offer, proof, 2 * bound, ISwapper(address(0)), hex"", borrower, address(0), hex"");
+        assertEq(buyerAssets, bound);
+        assertEq(usdc.balanceOf(borrower), bound);
+        assertEq(midnight.debt(id, borrower), 2 * bound);
+        assertEq(swapAndTake.buyerAssetsBound(id, offer.market, lender, offer.callbackData), 0);
+    }
+
+    function testZeroSwapperRejectsDifferentTokens() public {
+        vm.expectRevert(BlueSwapAndTake.InvalidSwap.selector);
+        vm.prank(borrower);
+        swapAndTake.fill(offer, proof, 100e6, ISwapper(address(0)), hex"", borrower, address(0), hex"");
+    }
+
+    function testZeroSwapperRejectsNonParPrice() public {
+        offer.market.loanToken = address(usdc);
+        offer.callbackData = abi.encode(swapAndTake, blueMarket, 2 * ORACLE_PRICE_SCALE);
+        bytes32 root = HashLib.hashOffer(offer);
+        proof =
+            abi.encode(signature(root, privateKey[lender], address(ecrecoverRatifier), 0), root, 0, new bytes32[](0));
+        vm.expectRevert(BlueSwapAndTake.InvalidSwap.selector);
+        vm.prank(borrower);
+        swapAndTake.fill(offer, proof, 100e6, ISwapper(address(0)), hex"", borrower, address(0), hex"");
+    }
+
+    function testBoundUsesLenderSharesLiquidityAndBlueBalance() public {
+        offer.callbackData = abi.encode(swapAndTake, blueMarket, 3 * ORACLE_PRICE_SCALE / 2);
+        bytes32 id = toId(offer.market);
+        assertEq(swapAndTake.buyerAssetsBound(id, offer.market, otherLender, offer.callbackData), 0);
+        assertEq(swapAndTake.buyerAssetsBound(id, offer.market, lender, offer.callbackData), 150e6);
+
+        deal(address(collateralToken1), address(this), 100e6);
+        ERC20Lib.safeApprove(address(collateralToken1), address(blue), 100e6);
+        blue.supplyCollateral(blueMarket, 100e6, address(this), hex"");
+        // Leave the borrowed tokens at Blue so the market liquidity is lower than Blue's token balance.
+        blue.borrow(blueMarket, 60e6, 0, address(this), address(blue));
+        assertEq(swapAndTake.buyerAssetsBound(id, offer.market, lender, offer.callbackData), 60e6);
+
+        deal(address(usdc), address(blue), 3);
+        assertEq(swapAndTake.buyerAssetsBound(id, offer.market, lender, offer.callbackData), 4);
     }
 }
