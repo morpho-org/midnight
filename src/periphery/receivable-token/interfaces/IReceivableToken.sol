@@ -28,6 +28,7 @@ interface IReceivableToken is IERC20, ILiquidateCallback, IRepayCallback {
     error InvalidSignature();
     error MintAllowanceAlreadySet();
     error NotMidnight();
+    error NotSigner();
     error NotWhitelisted();
     error NotWhitelister();
 
@@ -63,7 +64,8 @@ interface IReceivableToken is IERC20, ILiquidateCallback, IRepayCallback {
 
     /// FUNCTIONS ///
     function multicall(bytes[] memory calls) external;
-    function setMintAllowance(address account, uint256 amount, Signature memory signature) external;
+    function setMintAllowance(address account, uint256 amount) external;
+    function setMintAllowanceWithSig(address account, uint256 amount, Signature memory signature) external;
     function whitelist(address account) external;
     function mint(uint256 amount) external;
     function redeem(uint256 amount, address receiver) external;

@@ -22,7 +22,7 @@ import {
 /// unit of the asset as long as the contract holds it.
 ///
 /// REPORT
-/// @dev Anyone can set an account's mint allowance once with the signer's signature over the nonce, account and amount.
+/// @dev The signer can set an account's mint allowance once, directly or by signing the nonce, account and amount.
 /// Excess receipts can only be extracted by minting within the remaining allowances and redeeming.
 ///
 /// REDEMPTIONS
@@ -116,11 +116,15 @@ contract ReceivableToken is IReceivableToken {
         }
     }
 
-    /// REPORT FUNCTION ///
+    /// REPORT FUNCTIONS ///
 
-    function setMintAllowance(address account, uint256 amount, Signature calldata signature) external {
-        MintAllowance storage mintAllowance = _mintAllowances[account];
-        require(!mintAllowance.isSet, MintAllowanceAlreadySet());
+    function setMintAllowance(address account, uint256 amount) external {
+        require(msg.sender == signer, NotSigner());
+        _setMintAllowance(_unsetMintAllowance(account), account, amount);
+    }
+
+    function setMintAllowanceWithSig(address account, uint256 amount, Signature calldata signature) external {
+        MintAllowance storage mintAllowance = _unsetMintAllowance(account);
 
         bytes32 hashStruct = keccak256(abi.encode(SET_MINT_ALLOWANCE_TYPEHASH, nonce, account, amount));
         bytes32 domainSeparator = keccak256(abi.encode(EIP712_DOMAIN_TYPEHASH, block.chainid, factory));
@@ -129,6 +133,15 @@ contract ReceivableToken is IReceivableToken {
         address recovered = ecrecover(digest, signature.v, signature.r, signature.s);
         require(recovered != address(0) && recovered == signer, InvalidSignature());
 
+        _setMintAllowance(mintAllowance, account, amount);
+    }
+
+    function _unsetMintAllowance(address account) internal view returns (MintAllowance storage mintAllowance) {
+        mintAllowance = _mintAllowances[account];
+        require(!mintAllowance.isSet, MintAllowanceAlreadySet());
+    }
+
+    function _setMintAllowance(MintAllowance storage mintAllowance, address account, uint256 amount) internal {
         mintAllowance.remaining = amount;
         mintAllowance.isSet = true;
         emit SetMintAllowance(msg.sender, account, amount);

@@ -51,11 +51,11 @@ Calldata is limited to 1,000,000 bytes.
 An ERC-20 claim on receipts paid to the token contract that can be used as collateral on Midnight.
 Each token redeems for one unit of the asset on a first-come, first-served basis while the contract holds enough receipts.
 
-Anyone can set an account's mint allowance once after deployment with the signer's EIP-712 signature over
+The signer can call `setMintAllowance(account, amount)` directly. Anyone can call `setMintAllowanceWithSig` with the signer's EIP-712 signature over
 `SetMintAllowance(uint256 nonce,address account,uint256 amount)` using the token's creation nonce.
 The EIP-712 domain uses the chain ID and the factory as verifying contract, so the signer does not need the token address.
-Use `multicall` to submit several signed allowances in one transaction. If any call reverts, the entire transaction reverts.
-An account with a set allowance can call `mint(amount)` to draw it down. A signed allowance of zero only permits `mint(0)`.
+An account's allowance can be set only once across both methods. Use `multicall` to submit several allowances in one transaction; if any call reverts, the entire transaction reverts.
+An account with a set allowance can call `mint(amount)` to draw it down. An allowance of zero only permits `mint(0)`.
 Excess receipts can only be withdrawn by minting within the remaining allowances and redeeming.
 Only whitelisted accounts can receive nonzero transfers. Midnight and the token contract are always whitelisted.
 The immutable whitelister can permanently whitelist an account with `whitelist(account)`, which emits `Whitelist` on every successful call.
