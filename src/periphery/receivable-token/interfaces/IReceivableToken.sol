@@ -27,7 +27,6 @@ interface IReceivableToken is IERC20, ILiquidateCallback, IRepayCallback {
     error InvalidRepayment();
     error InvalidSignature();
     error MintAllowanceAlreadySet();
-    error MintAllowancesNotSet();
     error NotMidnight();
     error NotWhitelisted();
     error NotWhitelister();
@@ -54,7 +53,6 @@ interface IReceivableToken is IERC20, ILiquidateCallback, IRepayCallback {
     function whitelister() external view returns (address);
     function signer() external view returns (address);
     function isWhitelisted(address account) external view returns (bool);
-    function hasMintAllowances() external view returns (bool);
 
     /// VIEW FUNCTIONS ///
     function totalSupply() external view returns (uint256);

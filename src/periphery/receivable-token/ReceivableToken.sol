@@ -77,7 +77,6 @@ contract ReceivableToken is IReceivableToken {
     address public immutable signer;
     uint8 public immutable decimals;
 
-    bool public hasMintAllowances;
     string public name;
     string public symbol;
     mapping(address account => bool) internal _isWhitelisted;
@@ -134,7 +133,6 @@ contract ReceivableToken is IReceivableToken {
 
         mintAllowance.remaining = amount;
         mintAllowance.isSet = true;
-        hasMintAllowances = true;
         emit SetMintAllowance(msg.sender, account, amount);
     }
 
@@ -193,7 +191,6 @@ contract ReceivableToken is IReceivableToken {
         uint256
     ) external returns (bytes32) {
         require(msg.sender == midnight, NotMidnight());
-        require(hasMintAllowances, MintAllowancesNotSet());
         require(receiver == address(this), InvalidLiquidation());
         require(market.collateralParams[collateralIndex].token == address(this), InvalidLiquidation());
         require(market.loanToken == asset, InvalidLiquidation());
@@ -217,7 +214,6 @@ contract ReceivableToken is IReceivableToken {
         returns (bytes32)
     {
         require(msg.sender == midnight, NotMidnight());
-        require(hasMintAllowances, MintAllowancesNotSet());
         uint256 collateralIndex = abi.decode(data, (uint256));
         require(market.collateralParams[collateralIndex].token == address(this), InvalidRepayment());
         require(market.loanToken == asset, InvalidRepayment());

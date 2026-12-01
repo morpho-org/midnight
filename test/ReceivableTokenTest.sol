@@ -248,8 +248,8 @@ contract ReceivableTokenTest is BaseTest {
         assertEq(factory.midnight(), address(midnight), "factory midnight");
         assertEq(token.midnight(), address(midnight), "token midnight");
         assertTrue(otherToken.isWhitelisted(address(midnight)), "midnight whitelisted");
-        assertTrue(token.hasMintAllowances(), "allowances set");
-        assertTrue(otherToken.hasMintAllowances(), "other allowances set");
+        assertEq(token.remainingMintAllowance(minter), REPORTED, "minter allowance");
+        assertEq(otherToken.remainingMintAllowance(otherMinter), OTHER_REPORTED, "other minter allowance");
 
         vm.prank(stranger);
         address created =
@@ -279,7 +279,7 @@ contract ReceivableTokenTest is BaseTest {
         IReceivableToken reserved = _reserveToken(salt);
         assertEq(address(reserved), predicted, "address");
         assertTrue(factory.isReceivableToken(address(reserved)), "registered");
-        assertFalse(reserved.hasMintAllowances(), "unset");
+        assertEq(reserved.remainingMintAllowance(minter), 0, "unset");
         assertNotEq(address(_reserveToken(bytes32(uint256(2)))), predicted, "different salt");
     }
 
@@ -291,7 +291,7 @@ contract ReceivableTokenTest is BaseTest {
         emit IReceivableToken.SetMintAllowance(stranger, minter, REPORTED);
         vm.prank(stranger);
         reserved.setMintAllowance(minter, REPORTED, signature);
-        assertTrue(reserved.hasMintAllowances(), "first allowance set");
+        assertEq(reserved.remainingMintAllowance(minter), REPORTED, "allowance set");
 
         vm.expectRevert(IReceivableToken.MintAllowanceAlreadySet.selector);
         reserved.setMintAllowance(minter, REPORTED, signature);
@@ -346,8 +346,8 @@ contract ReceivableTokenTest is BaseTest {
 
         vm.expectRevert(IReceivableToken.InvalidSignature.selector);
         otherReserved.setMintAllowance(minter, REPORTED, validSig);
-        assertFalse(reserved.hasMintAllowances(), "unset");
-        assertFalse(otherReserved.hasMintAllowances(), "other unset");
+        assertEq(reserved.remainingMintAllowance(minter), 0, "unset");
+        assertEq(otherReserved.remainingMintAllowance(minter), 0, "other unset");
     }
 
     function testMulticallSetsMintAllowances() public {
@@ -373,7 +373,6 @@ contract ReceivableTokenTest is BaseTest {
         calls[1] = calls[0];
         vm.expectRevert(IReceivableToken.MintAllowanceAlreadySet.selector);
         reserved.multicall(calls);
-        assertFalse(reserved.hasMintAllowances(), "first allowance flag rolled back");
         assertEq(reserved.remainingMintAllowance(minter), 0, "allowance rolled back");
 
         calls[1] = _encodeSetMintAllowance(reserved, otherMinter, OTHER_REPORTED);
@@ -381,28 +380,17 @@ contract ReceivableTokenTest is BaseTest {
         assertEq(reserved.remainingMintAllowance(minter), REPORTED, "first allowance can be set again");
     }
 
-    function testCallbacksGatedUntilFirstAllowance() public {
+    function testCallbacksValidateMarketBeforeAnyAllowanceIsSet() public {
         IReceivableToken reserved = _reserveToken(bytes32(0));
         Market memory market = _market();
         market.collateralParams[0].token = address(reserved);
+        market.loanToken = address(0);
         bytes32 id = toId(market);
         bytes memory collateralIndex = abi.encode(uint256(0));
 
         vm.prank(minter);
         vm.expectRevert(IReceivableToken.ExceedsReceivables.selector);
         reserved.mint(REPORTED);
-
-        vm.prank(address(midnight));
-        vm.expectRevert(IReceivableToken.MintAllowancesNotSet.selector);
-        reserved.onRepay(id, market, 0, minter, collateralIndex);
-
-        vm.prank(address(midnight));
-        vm.expectRevert(IReceivableToken.MintAllowancesNotSet.selector);
-        reserved.onLiquidate(stranger, id, market, 0, 0, 0, minter, address(reserved), "", 0);
-
-        reserved.setMintAllowance(minter, 0, _signAllowance(signerKey, reserved, block.chainid, minter, 0));
-        market.loanToken = address(0);
-        id = toId(market);
 
         vm.prank(address(midnight));
         vm.expectRevert(IReceivableToken.InvalidRepayment.selector);

@@ -55,7 +55,6 @@ Anyone can set an account's mint allowance once after deployment with the signer
 `SetMintAllowance(address account,uint256 amount)`, bound to the chain ID and token address.
 Use `multicall` to submit several signed allowances in one transaction. If any call reverts, the entire transaction reverts.
 An account with a set allowance can call `mint(amount)` to draw it down. A signed allowance of zero only permits `mint(0)`.
-The repayment and liquidation callbacks revert until the first allowance is set.
 Excess receipts can only be withdrawn by minting within the remaining allowances and redeeming.
 Only whitelisted accounts can receive nonzero transfers. Midnight and the token contract are always whitelisted.
 The immutable whitelister can permanently whitelist an account with `whitelist(account)`, which emits `Whitelist` on every successful call.
