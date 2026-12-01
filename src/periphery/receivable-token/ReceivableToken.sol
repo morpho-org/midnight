@@ -167,7 +167,7 @@ contract ReceivableToken is IReceivableToken {
         bytes32 id,
         Market memory market,
         uint256 collateralIndex,
-        uint256 seizedAssets,
+        uint256 seizedTokens,
         uint256 repaidUnits,
         address borrower,
         address receiver,
@@ -179,11 +179,11 @@ contract ReceivableToken is IReceivableToken {
         require(market.collateralParams[collateralIndex].token == address(this), InvalidLiquidation());
         require(market.loanToken == asset, InvalidLiquidation());
 
-        uint256 assets = _toAssets(seizedAssets);
+        uint256 assets = _toAssets(seizedTokens);
         require(repaidUnits <= assets, InvalidLiquidation());
-        _debit(address(this), seizedAssets);
-        emit Transfer(address(this), address(0), seizedAssets);
-        emit RedeemSeized(caller, id, borrower, seizedAssets, repaidUnits, assets);
+        _debit(address(this), seizedTokens);
+        emit Transfer(address(this), address(0), seizedTokens);
+        emit RedeemSeized(caller, id, borrower, seizedTokens, repaidUnits, assets);
 
         ERC20Lib.safeApprove(asset, midnight, repaidUnits);
         SafeTransferLib.safeTransfer(asset, caller, assets - repaidUnits);
