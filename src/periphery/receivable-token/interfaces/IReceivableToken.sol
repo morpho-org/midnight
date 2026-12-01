@@ -11,8 +11,8 @@ struct Signature {
     bytes32 s;
 }
 
-/// @dev keccak256("SetMintAllowance(address account,uint256 amount)").
-bytes32 constant SET_MINT_ALLOWANCE_TYPEHASH = 0x60d0a0fe8205c667282139978e3b77c321e26c636d3bf6dcad23fd8e0768bd7e;
+/// @dev keccak256("SetMintAllowance(uint256 nonce,address account,uint256 amount)").
+bytes32 constant SET_MINT_ALLOWANCE_TYPEHASH = 0x2bd65087c3cc32f7bbc3f6e767fc3a6fa0c98b1c73e7d601727e0cae3ce8565b;
 
 /// @dev keccak256("EIP712Domain(uint256 chainId,address verifyingContract)").
 bytes32 constant EIP712_DOMAIN_TYPEHASH = 0x47e79534a245952e8b16893a336b85a3d9ea9fa8c573f3d803afb92a79469218;
@@ -52,6 +52,8 @@ interface IReceivableToken is IERC20, ILiquidateCallback, IRepayCallback {
     function allowance(address owner, address spender) external view returns (uint256);
     function whitelister() external view returns (address);
     function signer() external view returns (address);
+    function factory() external view returns (address);
+    function nonce() external view returns (uint256);
     function isWhitelisted(address account) external view returns (bool);
 
     /// VIEW FUNCTIONS ///

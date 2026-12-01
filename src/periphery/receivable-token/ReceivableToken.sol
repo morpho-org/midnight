@@ -7,6 +7,7 @@ import {IMidnight, Market} from "../../interfaces/IMidnight.sol";
 import {SafeTransferLib} from "../../libraries/SafeTransferLib.sol";
 import {ERC20Lib} from "../libraries/ERC20Lib.sol";
 import {IERC20} from "./interfaces/IERC20.sol";
+import {IReceivableTokenFactory, ReceivableTokenDeployment} from "./interfaces/IReceivableTokenFactory.sol";
 import {
     IReceivableToken,
     Signature,
@@ -21,7 +22,7 @@ import {
 /// unit of the asset as long as the contract holds it.
 ///
 /// REPORT
-/// @dev Anyone can set an account's mint allowance once with the signer's signature over the account and amount.
+/// @dev Anyone can set an account's mint allowance once with the signer's signature over the nonce, account and amount.
 /// Excess receipts can only be extracted by minting within the remaining allowances and redeeming.
 ///
 /// REDEMPTIONS
@@ -62,8 +63,7 @@ import {
 ///
 /// TRUST
 /// @dev Holders trust `signer` to attest to the report, `whitelister` to whitelist other holders, and the payers to pay
-/// the receivables. The factory only checks that the signer is nonzero.
-/// @dev Factory registration guarantees the token's implementation, not the identity of its chosen signer.
+/// the receivables. The factory verifies the signer's authorization for the token's deployment parameters.
 contract ReceivableToken is IReceivableToken {
     struct MintAllowance {
         uint256 remaining;
@@ -75,6 +75,8 @@ contract ReceivableToken is IReceivableToken {
     address public immutable asset;
     address public immutable whitelister;
     address public immutable signer;
+    address public immutable factory;
+    uint256 public immutable nonce;
     uint8 public immutable decimals;
 
     string public name;
@@ -87,22 +89,18 @@ contract ReceivableToken is IReceivableToken {
 
     /// CONSTRUCTOR ///
 
-    constructor(
-        address _midnight,
-        address _asset,
-        address _whitelister,
-        address _signer,
-        string memory _name,
-        string memory _symbol
-    ) {
-        midnight = _midnight;
-        asset = _asset;
-        whitelister = _whitelister;
-        signer = _signer;
-        decimals = IERC20(_asset).decimals();
-        name = _name;
-        symbol = _symbol;
-        emit Constructor(_midnight, _asset, _whitelister, _signer, _name, _symbol, decimals);
+    constructor() {
+        factory = msg.sender;
+        ReceivableTokenDeployment memory parameters = IReceivableTokenFactory(factory).deploymentParameters();
+        midnight = IReceivableTokenFactory(factory).midnight();
+        asset = parameters.asset;
+        whitelister = parameters.whitelister;
+        signer = parameters.signer;
+        nonce = parameters.nonce;
+        decimals = IERC20(asset).decimals();
+        name = parameters.name;
+        symbol = parameters.symbol;
+        emit Constructor(midnight, asset, whitelister, signer, name, symbol, decimals);
     }
 
     /// MULTICALL ///
@@ -124,8 +122,8 @@ contract ReceivableToken is IReceivableToken {
         MintAllowance storage mintAllowance = _mintAllowances[account];
         require(!mintAllowance.isSet, MintAllowanceAlreadySet());
 
-        bytes32 hashStruct = keccak256(abi.encode(SET_MINT_ALLOWANCE_TYPEHASH, account, amount));
-        bytes32 domainSeparator = keccak256(abi.encode(EIP712_DOMAIN_TYPEHASH, block.chainid, address(this)));
+        bytes32 hashStruct = keccak256(abi.encode(SET_MINT_ALLOWANCE_TYPEHASH, nonce, account, amount));
+        bytes32 domainSeparator = keccak256(abi.encode(EIP712_DOMAIN_TYPEHASH, block.chainid, factory));
         bytes32 digest = keccak256(bytes.concat("\x19\x01", domainSeparator, hashStruct));
         // forge-lint: disable-next-item(ecrecover) signature malleability cannot change the allowance or allow a second call.
         address recovered = ecrecover(digest, signature.v, signature.r, signature.s);

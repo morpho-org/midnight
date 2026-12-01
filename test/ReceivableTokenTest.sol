@@ -10,7 +10,10 @@ import {SafeTransferLib} from "../src/libraries/SafeTransferLib.sol";
 import {ERC20Lib} from "../src/periphery/libraries/ERC20Lib.sol";
 import {BaseTest, LLTV, LIQUIDATION_CURSOR} from "./BaseTest.sol";
 import {IERC20} from "../src/periphery/receivable-token/interfaces/IERC20.sol";
-import {IReceivableTokenFactory} from "../src/periphery/receivable-token/interfaces/IReceivableTokenFactory.sol";
+import {
+    IReceivableTokenFactory,
+    CREATE_RECEIVABLE_TOKEN_TYPEHASH
+} from "../src/periphery/receivable-token/interfaces/IReceivableTokenFactory.sol";
 import {ReceivableToken} from "../src/periphery/receivable-token/ReceivableToken.sol";
 import {
     IReceivableToken,
@@ -20,7 +23,9 @@ import {
 } from "../src/periphery/receivable-token/interfaces/IReceivableToken.sol";
 import {Vm} from "../lib/forge-std/src/Vm.sol";
 
-string constant SET_MINT_ALLOWANCE_TYPE = "SetMintAllowance(address account,uint256 amount)";
+string constant CREATE_RECEIVABLE_TOKEN_TYPE =
+    "CreateReceivableToken(address whitelister,address asset,string name,string symbol,uint256 nonce)";
+string constant SET_MINT_ALLOWANCE_TYPE = "SetMintAllowance(uint256 nonce,address account,uint256 amount)";
 bytes constant EIP712_DOMAIN_TYPE = "EIP712Domain(uint256 chainId,address verifyingContract)";
 
 contract ReceivableTokenTest is BaseTest {
@@ -57,23 +62,15 @@ contract ReceivableTokenTest is BaseTest {
         // Midnight's test tokens do not expose decimals.
         vm.mockCall(address(loanToken), abi.encodeWithSelector(IERC20.decimals.selector), abi.encode(uint8(18)));
         factory = IReceivableTokenFactory(deployCode("ReceivableTokenFactory.sol", abi.encode(address(midnight))));
-        token = IReceivableToken(
-            factory.createReceivableToken(signer, minter, address(loanToken), "Receivable A", "rA", bytes32(0))
-        );
-        token.setMintAllowance(minter, REPORTED, _signAllowance(signerKey, token, block.chainid, minter, REPORTED));
+        token = _createToken(signer, signerKey, minter, "Receivable A", "rA");
+        token.setMintAllowance(minter, REPORTED, _signAllowance(signerKey, 0, block.chainid, minter, REPORTED));
         token.setMintAllowance(
-            lender, LENDER_REPORTED, _signAllowance(signerKey, token, block.chainid, lender, LENDER_REPORTED)
+            lender, LENDER_REPORTED, _signAllowance(signerKey, 0, block.chainid, lender, LENDER_REPORTED)
         );
 
-        otherToken = IReceivableToken(
-            factory.createReceivableToken(
-                otherSigner, otherMinter, address(loanToken), "Receivable B", "rB", bytes32(0)
-            )
-        );
+        otherToken = _createToken(otherSigner, otherSignerKey, otherMinter, "Receivable B", "rB");
         otherToken.setMintAllowance(
-            otherMinter,
-            OTHER_REPORTED,
-            _signAllowance(otherSignerKey, otherToken, block.chainid, otherMinter, OTHER_REPORTED)
+            otherMinter, OTHER_REPORTED, _signAllowance(otherSignerKey, 0, block.chainid, otherMinter, OTHER_REPORTED)
         );
         vm.prank(minter);
         token.whitelist(lender);
@@ -86,18 +83,54 @@ contract ReceivableTokenTest is BaseTest {
 
     /// HELPERS ///
 
-    function _signAllowance(
-        uint256 key,
-        IReceivableToken verifyingToken,
-        uint256 chainId,
-        address account,
-        uint256 amount
-    ) internal pure returns (Signature memory) {
-        bytes32 structHash = vm.eip712HashStruct(SET_MINT_ALLOWANCE_TYPE, abi.encode(account, amount));
-        bytes32 domainSeparator = keccak256(abi.encode(keccak256(EIP712_DOMAIN_TYPE), chainId, address(verifyingToken)));
+    function _signAllowance(uint256 key, uint256 nonce, uint256 chainId, address account, uint256 amount)
+        internal
+        view
+        returns (Signature memory)
+    {
+        return _sign(key, chainId, vm.eip712HashStruct(SET_MINT_ALLOWANCE_TYPE, abi.encode(nonce, account, amount)));
+    }
+
+    function _sign(uint256 key, uint256 chainId, bytes32 structHash) internal view returns (Signature memory) {
+        bytes32 domainSeparator = keccak256(abi.encode(keccak256(EIP712_DOMAIN_TYPE), chainId, address(factory)));
         bytes32 digest = keccak256(bytes.concat("\x19\x01", domainSeparator, structHash));
         (uint8 v, bytes32 r, bytes32 s) = vm.sign(key, digest);
         return Signature({v: v, r: r, s: s});
+    }
+
+    function _signCreate(
+        uint256 key,
+        uint256 chainId,
+        address whitelister,
+        string memory name,
+        string memory symbol,
+        uint256 nonce
+    ) internal view returns (Signature memory) {
+        bytes32 structHash = keccak256(
+            abi.encode(
+                keccak256(bytes(CREATE_RECEIVABLE_TOKEN_TYPE)),
+                whitelister,
+                address(loanToken),
+                keccak256(bytes(name)),
+                keccak256(bytes(symbol)),
+                nonce
+            )
+        );
+        return _sign(key, chainId, structHash);
+    }
+
+    function _createToken(
+        address tokenSigner,
+        uint256 key,
+        address whitelister,
+        string memory name,
+        string memory symbol
+    ) internal returns (IReceivableToken) {
+        uint256 nonce = factory.nonces(tokenSigner);
+        Signature memory signature = _signCreate(key, block.chainid, whitelister, name, symbol, nonce);
+        return IReceivableToken(
+            factory.createReceivableToken(tokenSigner, whitelister, address(loanToken), name, symbol, nonce, signature)
+        );
     }
 
     function _encodeSetMintAllowance(IReceivableToken verifyingToken, address account, uint256 amount)
@@ -107,13 +140,12 @@ contract ReceivableTokenTest is BaseTest {
     {
         return abi.encodeCall(
             IReceivableToken.setMintAllowance,
-            (account, amount, _signAllowance(signerKey, verifyingToken, block.chainid, account, amount))
+            (account, amount, _signAllowance(signerKey, verifyingToken.nonce(), block.chainid, account, amount))
         );
     }
 
-    function _reserveToken(bytes32 salt) internal returns (IReceivableToken) {
-        return
-            IReceivableToken(factory.createReceivableToken(signer, minter, address(loanToken), "Reserved", "RSV", salt));
+    function _reserveToken() internal returns (IReceivableToken) {
+        return _createToken(signer, signerKey, minter, "Reserved", "RSV");
     }
 
     function _market() internal view returns (Market memory) {
@@ -170,6 +202,10 @@ contract ReceivableTokenTest is BaseTest {
         assertEq(SET_MINT_ALLOWANCE_TYPEHASH, keccak256(bytes(SET_MINT_ALLOWANCE_TYPE)), "typehash");
     }
 
+    function testCreateReceivableTokenTypeHash() public pure {
+        assertEq(CREATE_RECEIVABLE_TOKEN_TYPEHASH, keccak256(bytes(CREATE_RECEIVABLE_TOKEN_TYPE)), "typehash");
+    }
+
     function testEip712DomainTypeHash() public pure {
         assertEq(EIP712_DOMAIN_TYPEHASH, keccak256(EIP712_DOMAIN_TYPE), "domain typehash");
     }
@@ -182,10 +218,12 @@ contract ReceivableTokenTest is BaseTest {
     }
 
     function testCreateReceivableTokenEvent() public {
-        bytes32 salt = bytes32(uint256(1));
+        uint256 nonce = factory.nonces(signer);
+        Signature memory signature = _signCreate(signerKey, block.chainid, minter, "Fresh", "FRS", nonce);
         vm.recordLogs();
         vm.prank(stranger);
-        address created = factory.createReceivableToken(signer, minter, address(loanToken), "Fresh", "FRS", salt);
+        address created =
+            factory.createReceivableToken(signer, minter, address(loanToken), "Fresh", "FRS", nonce, signature);
         Vm.Log[] memory logs = vm.getRecordedLogs();
         Vm.Log memory creation = logs[logs.length - 1];
         assertEq(creation.emitter, address(factory), "emitter");
@@ -194,12 +232,12 @@ contract ReceivableTokenTest is BaseTest {
         assertEq(creation.topics[1], bytes32(uint256(uint160(signer))), "signer");
         assertEq(creation.topics[2], bytes32(uint256(uint160(address(loanToken)))), "asset");
         assertEq(creation.topics[3], bytes32(uint256(uint160(created))), "token");
-        assertEq(creation.data, abi.encode(minter, "Fresh", "FRS", salt, stranger), "data");
+        assertEq(creation.data, abi.encode(minter, "Fresh", "FRS", nonce, stranger), "data");
     }
 
     function testCreateReceivableTokenRejectsZeroSigner() public {
         vm.expectRevert(IReceivableTokenFactory.InvalidSigner.selector);
-        factory.createReceivableToken(address(0), minter, address(loanToken), "Fresh", "FRS", bytes32(0));
+        factory.createReceivableToken(address(0), minter, address(loanToken), "Fresh", "FRS", 0, Signature(0, 0, 0));
     }
 
     function testTransferFromAllowance(uint256 amount) public {
@@ -240,6 +278,9 @@ contract ReceivableTokenTest is BaseTest {
         assertEq(token.whitelister(), minter, "whitelister");
         assertEq(token.signer(), signer, "signer");
         assertEq(otherToken.signer(), otherSigner, "other signer");
+        assertEq(token.factory(), address(factory), "factory");
+        assertEq(token.nonce(), 0, "nonce");
+        assertEq(otherToken.nonce(), 0, "other signer starts at zero");
         assertFalse(token.isWhitelisted(minter), "minter whitelisted on first mint");
         assertTrue(token.isWhitelisted(lender), "lender whitelisted by whitelister");
         assertFalse(otherToken.isWhitelisted(minter), "whitelist is per token");
@@ -251,41 +292,62 @@ contract ReceivableTokenTest is BaseTest {
         assertEq(token.remainingMintAllowance(minter), REPORTED, "minter allowance");
         assertEq(otherToken.remainingMintAllowance(otherMinter), OTHER_REPORTED, "other minter allowance");
 
+        uint256 nonce = factory.nonces(signer);
+        Signature memory signature = _signCreate(signerKey, block.chainid, stranger, "Fresh", "FRS", nonce);
         vm.prank(stranger);
         address created =
-            factory.createReceivableToken(signer, stranger, address(loanToken), "Fresh", "FRS", bytes32(0));
+            factory.createReceivableToken(signer, stranger, address(loanToken), "Fresh", "FRS", nonce, signature);
         assertTrue(factory.isReceivableToken(created), "fresh registered");
         assertEq(IReceivableToken(created).whitelister(), stranger, "fresh whitelister");
         assertEq(IReceivableToken(created).signer(), signer, "fresh signer");
     }
 
     function testReserveTokenBeforeSettingMintAllowances() public {
-        bytes32 salt = bytes32(uint256(1));
-        bytes32 callerSalt = keccak256(abi.encode(address(this), salt));
-        bytes32 initCodeHash = keccak256(
-            abi.encodePacked(
-                type(ReceivableToken).creationCode,
-                abi.encode(address(midnight), address(loanToken), minter, signer, "Reserved", "RSV")
-            )
+        uint256 nonce = factory.nonces(signer);
+        address predicted = vm.computeCreate2Address(
+            keccak256(abi.encode(signer, nonce)), keccak256(type(ReceivableToken).creationCode), address(factory)
         );
-        address predicted = vm.computeCreate2Address(callerSalt, initCodeHash, address(factory));
+        assertEq(factory.predictReceivableToken(signer, nonce), predicted, "prediction");
         assertEq(predicted.code.length, 0, "not deployed");
 
+        Signature memory signature = _signCreate(signerKey, block.chainid, minter, "Reserved", "RSV", nonce);
         vm.prank(stranger);
-        IReceivableToken copied = _reserveToken(salt);
-        assertNotEq(address(copied), predicted, "copied reservation");
+        vm.expectRevert(IReceivableTokenFactory.InvalidSignature.selector);
+        factory.createReceivableToken(signer, stranger, address(loanToken), "Reserved", "RSV", nonce, signature);
         assertEq(predicted.code.length, 0, "still available");
+        assertEq(factory.nonces(signer), nonce, "nonce not consumed");
 
-        IReceivableToken reserved = _reserveToken(salt);
+        vm.prank(stranger);
+        IReceivableToken reserved = IReceivableToken(
+            factory.createReceivableToken(signer, minter, address(loanToken), "Reserved", "RSV", nonce, signature)
+        );
         assertEq(address(reserved), predicted, "address");
         assertTrue(factory.isReceivableToken(address(reserved)), "registered");
         assertEq(reserved.remainingMintAllowance(minter), 0, "unset");
-        assertNotEq(address(_reserveToken(bytes32(uint256(2)))), predicted, "different salt");
+        assertEq(factory.nonces(signer), nonce + 1, "nonce consumed");
+        assertNotEq(address(_reserveToken()), predicted, "different nonce");
+    }
+
+    function testCreateReceivableTokenRejectsWrongNonceAndChain() public {
+        uint256 nonce = factory.nonces(signer);
+        Signature memory signature = _signCreate(signerKey, block.chainid, minter, "Reserved", "RSV", nonce + 1);
+        vm.expectRevert(IReceivableTokenFactory.InvalidNonce.selector);
+        factory.createReceivableToken(signer, minter, address(loanToken), "Reserved", "RSV", nonce + 1, signature);
+
+        signature = _signCreate(signerKey, block.chainid + 1, minter, "Reserved", "RSV", nonce);
+        vm.expectRevert(IReceivableTokenFactory.InvalidSignature.selector);
+        factory.createReceivableToken(signer, minter, address(loanToken), "Reserved", "RSV", nonce, signature);
+
+        signature = _signCreate(signerKey, block.chainid, minter, "Reserved", "RSV", nonce);
+        factory.createReceivableToken(signer, minter, address(loanToken), "Reserved", "RSV", nonce, signature);
+        vm.expectRevert(IReceivableTokenFactory.InvalidNonce.selector);
+        factory.createReceivableToken(signer, minter, address(loanToken), "Reserved", "RSV", nonce, signature);
     }
 
     function testSetMintAllowanceByRelayer() public {
-        IReceivableToken reserved = _reserveToken(bytes32(0));
-        Signature memory signature = _signAllowance(signerKey, reserved, block.chainid, minter, REPORTED);
+        uint256 nonce = factory.nonces(signer);
+        Signature memory signature = _signAllowance(signerKey, nonce, block.chainid, minter, REPORTED);
+        IReceivableToken reserved = _reserveToken();
 
         vm.expectEmit(address(reserved));
         emit IReceivableToken.SetMintAllowance(stranger, minter, REPORTED);
@@ -300,19 +362,19 @@ contract ReceivableTokenTest is BaseTest {
         reserved.mint(REPORTED);
         assertEq(reserved.balanceOf(minter), REPORTED, "minted");
 
-        signature = _signAllowance(signerKey, reserved, block.chainid, minter, OTHER_REPORTED);
+        signature = _signAllowance(signerKey, nonce, block.chainid, minter, OTHER_REPORTED);
         vm.expectRevert(IReceivableToken.MintAllowanceAlreadySet.selector);
         reserved.setMintAllowance(minter, OTHER_REPORTED, signature);
         assertEq(reserved.remainingMintAllowance(minter), 0, "not restored");
 
-        signature = _signAllowance(signerKey, reserved, block.chainid, otherMinter, OTHER_REPORTED);
+        signature = _signAllowance(signerKey, nonce, block.chainid, otherMinter, OTHER_REPORTED);
         reserved.setMintAllowance(otherMinter, OTHER_REPORTED, signature);
         assertEq(reserved.remainingMintAllowance(otherMinter), OTHER_REPORTED, "added separately");
     }
 
     function testSetZeroMintAllowance() public {
-        IReceivableToken reserved = _reserveToken(bytes32(0));
-        Signature memory signature = _signAllowance(signerKey, reserved, block.chainid, minter, 0);
+        IReceivableToken reserved = _reserveToken();
+        Signature memory signature = _signAllowance(signerKey, reserved.nonce(), block.chainid, minter, 0);
         vm.prank(signer);
         reserved.setMintAllowance(minter, 0, signature);
         vm.expectRevert(IReceivableToken.MintAllowanceAlreadySet.selector);
@@ -323,11 +385,12 @@ contract ReceivableTokenTest is BaseTest {
     }
 
     function testSetMintAllowanceInvalidSignature() public {
-        IReceivableToken reserved = _reserveToken(bytes32(0));
-        IReceivableToken otherReserved = _reserveToken(bytes32(uint256(1)));
-        Signature memory validSig = _signAllowance(signerKey, reserved, block.chainid, minter, REPORTED);
+        IReceivableToken reserved = _reserveToken();
+        IReceivableToken otherReserved = _reserveToken();
+        uint256 nonce = reserved.nonce();
+        Signature memory validSig = _signAllowance(signerKey, nonce, block.chainid, minter, REPORTED);
 
-        Signature memory wrongKeySig = _signAllowance(otherSignerKey, reserved, block.chainid, minter, REPORTED);
+        Signature memory wrongKeySig = _signAllowance(otherSignerKey, nonce, block.chainid, minter, REPORTED);
         vm.expectRevert(IReceivableToken.InvalidSignature.selector);
         reserved.setMintAllowance(minter, REPORTED, wrongKeySig);
 
@@ -340,7 +403,7 @@ contract ReceivableTokenTest is BaseTest {
         vm.expectRevert(IReceivableToken.InvalidSignature.selector);
         reserved.setMintAllowance(minter, OTHER_REPORTED, validSig);
 
-        Signature memory wrongChainSig = _signAllowance(signerKey, reserved, block.chainid + 1, minter, REPORTED);
+        Signature memory wrongChainSig = _signAllowance(signerKey, nonce, block.chainid + 1, minter, REPORTED);
         vm.expectRevert(IReceivableToken.InvalidSignature.selector);
         reserved.setMintAllowance(minter, REPORTED, wrongChainSig);
 
@@ -351,7 +414,7 @@ contract ReceivableTokenTest is BaseTest {
     }
 
     function testMulticallSetsMintAllowances() public {
-        IReceivableToken reserved = _reserveToken(bytes32(0));
+        IReceivableToken reserved = _reserveToken();
         bytes[] memory calls = new bytes[](2);
         calls[0] = _encodeSetMintAllowance(reserved, minter, REPORTED);
         calls[1] = _encodeSetMintAllowance(reserved, otherMinter, OTHER_REPORTED);
@@ -367,7 +430,7 @@ contract ReceivableTokenTest is BaseTest {
     }
 
     function testMulticallRevertsAllAllowanceUpdates() public {
-        IReceivableToken reserved = _reserveToken(bytes32(0));
+        IReceivableToken reserved = _reserveToken();
         bytes[] memory calls = new bytes[](2);
         calls[0] = _encodeSetMintAllowance(reserved, minter, REPORTED);
         calls[1] = calls[0];
@@ -381,7 +444,7 @@ contract ReceivableTokenTest is BaseTest {
     }
 
     function testCallbacksValidateMarketBeforeAnyAllowanceIsSet() public {
-        IReceivableToken reserved = _reserveToken(bytes32(0));
+        IReceivableToken reserved = _reserveToken();
         Market memory market = _market();
         market.collateralParams[0].token = address(reserved);
         market.loanToken = address(0);
@@ -402,17 +465,22 @@ contract ReceivableTokenTest is BaseTest {
     }
 
     function testDecimalsMirrorAsset() public {
+        uint256 nonce = factory.nonces(signer);
         vm.mockCall(address(loanToken), abi.encodeWithSelector(IERC20.decimals.selector), abi.encode(uint8(6)));
+        Signature memory signature = _signCreate(signerKey, block.chainid, minter, "Six", "SIX", nonce);
         vm.expectEmit();
         emit IReceivableToken.Constructor(address(midnight), address(loanToken), minter, signer, "Six", "SIX", 6);
         IReceivableToken created = IReceivableToken(
-            factory.createReceivableToken(signer, minter, address(loanToken), "Six", "SIX", bytes32(0))
+            factory.createReceivableToken(signer, minter, address(loanToken), "Six", "SIX", nonce, signature)
         );
         assertEq(created.decimals(), 6, "decimals");
 
         vm.clearMockedCalls();
+        ++nonce;
+        signature = _signCreate(signerKey, block.chainid, minter, "None", "NONE", nonce);
         vm.expectRevert();
-        factory.createReceivableToken(signer, minter, address(loanToken), "None", "NONE", bytes32(0));
+        factory.createReceivableToken(signer, minter, address(loanToken), "None", "NONE", nonce, signature);
+        assertEq(factory.nonces(signer), nonce, "nonce not consumed by failed deployment");
     }
 
     /// MINT ///

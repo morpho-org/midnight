@@ -52,7 +52,8 @@ An ERC-20 claim on receipts paid to the token contract that can be used as colla
 Each token redeems for one unit of the asset on a first-come, first-served basis while the contract holds enough receipts.
 
 Anyone can set an account's mint allowance once after deployment with the signer's EIP-712 signature over
-`SetMintAllowance(address account,uint256 amount)`, bound to the chain ID and token address.
+`SetMintAllowance(uint256 nonce,address account,uint256 amount)` using the token's creation nonce.
+The EIP-712 domain uses the chain ID and the factory as verifying contract, so the signer does not need the token address.
 Use `multicall` to submit several signed allowances in one transaction. If any call reverts, the entire transaction reverts.
 An account with a set allowance can call `mint(amount)` to draw it down. A signed allowance of zero only permits `mint(0)`.
 Excess receipts can only be withdrawn by minting within the remaining allowances and redeeming.
@@ -65,10 +66,13 @@ Liquidators on those markets can use the token as both receiver and callback to 
 
 ### `ReceivableTokenFactory`
 
-Anyone can deploy `ReceivableToken`s with `CREATE2`; the factory records them in `isReceivableToken`.
+Anyone can relay the signer's EIP-712 authorization to deploy a `ReceivableToken` using
+`CreateReceivableToken(address whitelister,address asset,string name,string symbol,uint256 nonce)`.
+The domain uses the chain ID and factory address. Each successful deployment advances `nonces(signer)` by one.
 Each token uses the factory's Midnight address, with a nonzero `signer` and a `whitelister` fixed at deployment.
-The factory derives the `CREATE2` salt as `keccak256(abi.encode(caller, salt))` from the caller and their chosen salt. The address depends on that salt and the constructor arguments, not the report.
-Verifiers should check that both `isReceivableToken(token)` and the token's chosen signer match their expectations. Registration alone does not attest to the signer or report.
+The `CREATE2` salt is `keccak256(abi.encode(signer, nonce))`. Given the factory, `predictReceivableToken(signer, nonce)`
+returns the address before deployment, and `isReceivableToken(token)` reports whether the factory has deployed it.
+Sign only one set of deployment parameters per nonce: any signed allowances for that nonce apply to whichever authorized deployment is relayed first.
 
 ## Libraries
 
