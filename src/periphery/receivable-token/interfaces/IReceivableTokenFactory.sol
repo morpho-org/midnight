@@ -31,7 +31,6 @@ interface IReceivableTokenFactory {
     function midnight() external view returns (address);
     function isReceivableToken(address account) external view returns (bool);
     function nonces(address signer) external view returns (uint256);
-    function predictReceivableToken(address signer, uint256 nonce) external view returns (address);
     function deploymentParameters() external view returns (ReceivableTokenDeployment memory);
     function createReceivableToken(address signer, address whitelister, address asset, string memory name, string memory symbol, uint256 nonce, Signature memory signature) external returns (address newReceivableToken);
     // forgefmt: disable-end

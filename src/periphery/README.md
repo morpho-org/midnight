@@ -70,8 +70,9 @@ Anyone can relay the signer's EIP-712 authorization to deploy a `ReceivableToken
 `CreateReceivableToken(address whitelister,address asset,string name,string symbol,uint256 nonce)`.
 The domain uses the chain ID and factory address. Each successful deployment advances `nonces(signer)` by one.
 Each token uses the factory's Midnight address, with a nonzero `signer` and a `whitelister` fixed at deployment.
-The `CREATE2` salt is `keccak256(abi.encode(signer, nonce))`. Given the factory, `predictReceivableToken(signer, nonce)`
-returns the address before deployment, and `isReceivableToken(token)` reports whether the factory has deployed it.
+The `CREATE2` salt is `keccak256(abi.encode(signer, nonce))`. The token address can be computed off-chain from the
+factory address, this salt, and the hash of the token's creation code. `isReceivableToken(token)` reports whether
+the factory has deployed it.
 Sign only one set of deployment parameters per nonce: any signed allowances for that nonce apply to whichever authorized deployment is relayed first.
 
 ## Libraries

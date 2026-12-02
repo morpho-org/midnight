@@ -13,7 +13,6 @@ import {
 /// @dev Deploys `ReceivableToken`s from EIP-712 signed parameters with per-signer sequential nonces.
 contract ReceivableTokenFactory is IReceivableTokenFactory {
     address public immutable midnight;
-    bytes32 internal immutable _initCodeHash;
 
     mapping(address account => bool) public isReceivableToken;
     mapping(address signer => uint256) public nonces;
@@ -21,13 +20,7 @@ contract ReceivableTokenFactory is IReceivableTokenFactory {
 
     constructor(address _midnight) {
         midnight = _midnight;
-        _initCodeHash = keccak256(type(ReceivableToken).creationCode);
         emit Constructor(_midnight);
-    }
-
-    function predictReceivableToken(address signer, uint256 nonce) external view returns (address) {
-        bytes32 salt = keccak256(abi.encode(signer, nonce));
-        return address(uint160(uint256(keccak256(abi.encodePacked(hex"ff", address(this), salt, _initCodeHash)))));
     }
 
     /// @dev Constructor parameters are only populated during deployment so the init code stays fixed.

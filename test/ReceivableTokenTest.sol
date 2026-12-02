@@ -323,10 +323,10 @@ contract ReceivableTokenTest is BaseTest {
 
     function testReserveTokenBeforeSettingMintAllowances() public {
         uint256 nonce = factory.nonces(signer);
-        address predicted = vm.computeCreate2Address(
-            keccak256(abi.encode(signer, nonce)), keccak256(type(ReceivableToken).creationCode), address(factory)
-        );
-        assertEq(factory.predictReceivableToken(signer, nonce), predicted, "prediction");
+        bytes32 salt = keccak256(abi.encode(signer, nonce));
+        bytes32 initCodeHash = keccak256(type(ReceivableToken).creationCode);
+        address predicted =
+            address(uint160(uint256(keccak256(abi.encodePacked(hex"ff", address(factory), salt, initCodeHash)))));
         assertEq(predicted.code.length, 0, "not deployed");
 
         Signature memory signature = _signCreate(signerKey, block.chainid, minter, "Reserved", "RSV", nonce);
