@@ -5,6 +5,7 @@ pragma solidity 0.8.34;
 import {CALLBACK_SUCCESS} from "../../libraries/ConstantsLib.sol";
 import {IMidnight, Market} from "../../interfaces/IMidnight.sol";
 import {SafeTransferLib} from "../../libraries/SafeTransferLib.sol";
+import {UtilsLib} from "../../libraries/UtilsLib.sol";
 import {ERC20Lib} from "../libraries/ERC20Lib.sol";
 import {IERC20} from "./interfaces/IERC20.sol";
 import {MerkleProofLib} from "./libraries/MerkleProofLib.sol";
@@ -13,17 +14,18 @@ import {IReceivableToken} from "./interfaces/IReceivableToken.sol";
 /// @dev Claims on the receipts paid to this contract, meant to be used as collateral on Midnight.
 ///
 /// RECEIPTS
-/// @dev Receipts are paid in the asset directly to this contract, by plain transfers. Each token is redeemable for one
-/// unit of the asset as long as the contract holds it.
+/// @dev The settler approves the receipts and deposits them by calling `settle` once.
+/// Direct transfers do not count toward settlement.
+/// @dev Assets with reentrant transfer hooks are not supported.
 ///
 /// REPORT
 /// @dev The immutable `root` commits to a report of `(account, reported)` leaves, where `reported` is the cumulative
-/// amount that `account` may mint. Excess receipts can only be extracted by minting within the fixed allowances
-/// and redeeming.
+/// amount that `account` may mint before or after settlement. The signer attests that `totalReported` is the sum of
+/// the allowances; the contract does not verify the sum.
 ///
 /// REDEMPTIONS
-/// @dev Tokens redeem one for one, first come, first served: if the receipts fall short, the last holders to redeem
-/// bear the shortfall.
+/// @dev Settlement fixes the rate at the assets deposited divided by `totalReported`, at most one asset unit per token.
+/// Payouts round down. Direct redemption and both redemption callbacks revert before settlement.
 ///
 /// HOLDERS
 /// @dev Whitelisted accounts are Midnight, this contract, accounts the whitelister adds via `whitelist`, and
@@ -37,43 +39,45 @@ import {IReceivableToken} from "./interfaces/IReceivableToken.sol";
 /// @dev Liquidators need no token whitelisting through this contract's liquidate callback; the market's liquidator
 /// gate still applies. A liquidator calls Midnight's
 /// liquidate with this contract as `receiver` and `callback`. Midnight transfers the seized tokens here, then calls
-/// onLiquidate, which burns them, approves Midnight for the repaid units and sends the rest of the seized amount, in
-/// assets, to the liquidator, who never holds the token.
-/// @dev With an oracle valuing the token at one unit of the asset, the repaid units never exceed the seized tokens,
-/// since the liquidation incentive is at least 1, so the liquidator needs no capital. The liquidation reverts if the
-/// repaid units exceed the seized tokens, which can happen once the oracle values the token above one unit of the
-/// asset, or if the contract does not hold enough cash.
+/// onLiquidate, which burns them at the settlement rate. It approves Midnight for the repaid units and sends the
+/// remaining assets to the liquidator, who never holds the token.
+/// @dev The liquidation reverts if the redeemed assets do not cover the repaid units.
 /// @dev The callback only works on markets whose loan token is the asset. On other markets, only whitelisted
 /// accounts can receive seized tokens.
 ///
 /// USAGE
 /// @dev Accounts with an allowance mint tokens and can sell them, or supply them as collateral on any Midnight market
 /// that lists them and sell debt against them. Borrowers can repay directly with loan tokens or through this
-/// contract's repay callback once the receipts are in. Liquidators can liquidate undercollateralized positions,
+/// contract's repay callback after settlement. Liquidators can liquidate undercollateralized positions,
 /// or positions with debt after maturity, subject to Midnight's liquidation lock and the market's liquidator gate.
 /// @dev The borrower first authorizes this contract on Midnight, then calls repay with this contract as `callback`
-/// and the ABI-encoded collateral index as data. onRepay withdraws and burns the borrower's tokens and approves
-/// Midnight for the repaid units. No explicit whitelisting is needed. The callback only works on markets whose loan
-/// token is the asset and reverts if the contract does not hold enough cash.
+/// and the ABI-encoded collateral index as data. onRepay withdraws and burns enough of the borrower's tokens at
+/// the redemption rate, rounding up, and approves Midnight for the repaid units. No explicit whitelisting is needed.
+/// The callback only works on markets whose loan token is the asset.
 /// @dev A partial repayment reverts if withdrawing the redeemed collateral leaves the position unhealthy.
 ///
 /// TRUST
 /// @dev The report fixes who may mint and how much. Holders trust `signer` (verified by the factory over all
-/// deployment parameters), `whitelister` to whitelist other holders, and the payers to pay the receivables.
+/// deployment parameters), `whitelister` to whitelist other holders, `settler` to settle after receipts arrive, and
+/// the payers to pay the receivables.
 /// @dev `midnight` and `signer` are only guaranteed for tokens registered in `ReceivableTokenFactory.isReceivableToken`.
 contract ReceivableToken is IReceivableToken {
     /// STORAGE ///
     address public immutable midnight;
     address public immutable asset;
     address public immutable whitelister;
+    address public immutable settler;
     address public immutable signer;
     uint8 public immutable decimals;
     bytes32 public immutable root;
+    uint256 public immutable totalReported;
 
     string public name;
     string public symbol;
     mapping(address account => bool) internal _isWhitelisted;
     uint256 public totalSupply;
+    uint256 public settledAssets;
+    bool public settled;
     mapping(address account => uint256) public balanceOf;
     mapping(address owner => mapping(address spender => uint256)) public allowance;
     /// @dev Total tokens minted by the account.
@@ -85,20 +89,26 @@ contract ReceivableToken is IReceivableToken {
         address _midnight,
         address _asset,
         address _whitelister,
+        address _settler,
         address _signer,
         string memory _name,
         string memory _symbol,
-        bytes32 _root
+        bytes32 _root,
+        uint256 _totalReported
     ) {
         midnight = _midnight;
         asset = _asset;
         whitelister = _whitelister;
+        settler = _settler;
         signer = _signer;
         decimals = IERC20(_asset).decimals();
         root = _root;
+        totalReported = _totalReported;
         name = _name;
         symbol = _symbol;
-        emit Constructor(_midnight, _asset, _whitelister, _signer, _name, _symbol, decimals, _root);
+        emit Constructor(
+            _midnight, _asset, _whitelister, _settler, _signer, _name, _symbol, decimals, _root, _totalReported
+        );
     }
 
     /// WHITELISTER FUNCTION ///
@@ -108,6 +118,19 @@ contract ReceivableToken is IReceivableToken {
         require(msg.sender == whitelister, NotWhitelister());
         _isWhitelisted[account] = true;
         emit Whitelist(account);
+    }
+
+    /// SETTLER FUNCTION ///
+
+    /// @dev Pulls `assets` from the settler and fixes the redemption rate.
+    function settle(uint256 assets) external {
+        require(msg.sender == settler, NotSettler());
+        require(!settled, AlreadySettled());
+        require(assets <= totalReported, ExceedsReceivables());
+        settledAssets = assets;
+        settled = true;
+        emit Settle(msg.sender, assets);
+        SafeTransferLib.safeTransferFrom(asset, msg.sender, address(this), assets);
     }
 
     /// MINTER FUNCTIONS ///
@@ -133,13 +156,13 @@ contract ReceivableToken is IReceivableToken {
 
     /// HOLDER FUNCTIONS ///
 
-    /// @dev Burns `amount` tokens of the caller and sends `amount` assets to `receiver`.
+    /// @dev Burns `amount` tokens of the caller and sends their pro-rata assets to `receiver`.
     function redeem(uint256 amount, address receiver) external {
-        require(amount <= cash(), InsufficientCash());
+        uint256 assets = _toAssets(amount);
         _debit(msg.sender, amount);
         emit Transfer(msg.sender, address(0), amount);
-        emit Redeem(msg.sender, receiver, amount);
-        SafeTransferLib.safeTransfer(asset, receiver, amount);
+        emit Redeem(msg.sender, receiver, amount, assets);
+        SafeTransferLib.safeTransfer(asset, receiver, assets);
     }
 
     /// LIQUIDATE CALLBACK ///
@@ -151,7 +174,7 @@ contract ReceivableToken is IReceivableToken {
         bytes32 id,
         Market memory market,
         uint256 collateralIndex,
-        uint256 seizedAssets,
+        uint256 seizedTokens,
         uint256 repaidUnits,
         address borrower,
         address receiver,
@@ -163,20 +186,21 @@ contract ReceivableToken is IReceivableToken {
         require(market.collateralParams[collateralIndex].token == address(this), InvalidLiquidation());
         require(market.loanToken == asset, InvalidLiquidation());
 
-        require(seizedAssets <= cash(), InsufficientCash());
-        _debit(address(this), seizedAssets);
-        emit Transfer(address(this), address(0), seizedAssets);
-        emit RedeemSeized(caller, id, borrower, seizedAssets, repaidUnits);
+        uint256 assets = _toAssets(seizedTokens);
+        require(repaidUnits <= assets, InvalidLiquidation());
+        _debit(address(this), seizedTokens);
+        emit Transfer(address(this), address(0), seizedTokens);
+        emit RedeemSeized(caller, id, borrower, seizedTokens, repaidUnits, assets);
 
         ERC20Lib.safeApprove(asset, midnight, repaidUnits);
-        SafeTransferLib.safeTransfer(asset, caller, seizedAssets - repaidUnits);
+        SafeTransferLib.safeTransfer(asset, caller, assets - repaidUnits);
         return CALLBACK_SUCCESS;
     }
 
     /// REPAY CALLBACK ///
 
-    /// @dev Called by Midnight with this contract as `callback`. Withdraws and burns `units` tokens from
-    /// `onBehalf`'s collateral and approves Midnight for the repaid units. Data is the ABI-encoded collateral index.
+    /// @dev Called by Midnight with this contract as `callback`. Withdraws and burns enough tokens from
+    /// `onBehalf`'s collateral to cover `units`. Data is the ABI-encoded collateral index.
     function onRepay(bytes32 id, Market memory market, uint256 units, address onBehalf, bytes memory data)
         external
         returns (bytes32)
@@ -185,12 +209,12 @@ contract ReceivableToken is IReceivableToken {
         uint256 collateralIndex = abi.decode(data, (uint256));
         require(market.collateralParams[collateralIndex].token == address(this), InvalidRepayment());
         require(market.loanToken == asset, InvalidRepayment());
-        require(units <= cash(), InsufficientCash());
+        uint256 tokens = _toTokens(units);
 
-        IMidnight(midnight).withdrawCollateral(market, collateralIndex, units, onBehalf, address(this));
-        _debit(address(this), units);
-        emit Transfer(address(this), address(0), units);
-        emit RedeemRepaid(id, onBehalf, units);
+        IMidnight(midnight).withdrawCollateral(market, collateralIndex, tokens, onBehalf, address(this));
+        _debit(address(this), tokens);
+        emit Transfer(address(this), address(0), tokens);
+        emit RedeemRepaid(id, onBehalf, units, tokens);
 
         ERC20Lib.safeApprove(asset, midnight, units);
         return CALLBACK_SUCCESS;
@@ -201,11 +225,6 @@ contract ReceivableToken is IReceivableToken {
     /// @dev Midnight and this contract are always whitelisted; other accounts are whitelisted via `whitelist` or `mint`.
     function isWhitelisted(address account) public view returns (bool) {
         return account == midnight || account == address(this) || _isWhitelisted[account];
-    }
-
-    /// @dev Receipts held by the contract.
-    function cash() public view returns (uint256) {
-        return IERC20(asset).balanceOf(address(this));
     }
 
     /// ERC20 ///
@@ -235,6 +254,17 @@ contract ReceivableToken is IReceivableToken {
     }
 
     /// HELPERS ///
+
+    function _toAssets(uint256 tokens) internal view returns (uint256) {
+        require(settled, NotSettled());
+        return UtilsLib.mulDivDown(tokens, settledAssets, totalReported);
+    }
+
+    function _toTokens(uint256 assets) internal view returns (uint256) {
+        require(settled, NotSettled());
+        require(assets <= settledAssets, InsufficientCash());
+        return assets == 0 ? 0 : UtilsLib.mulDivUp(assets, totalReported, settledAssets);
+    }
 
     function _transfer(address from, address to, uint256 amount) internal {
         _debit(from, amount);

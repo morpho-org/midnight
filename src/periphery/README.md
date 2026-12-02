@@ -49,22 +49,25 @@ Calldata is limited to 1,000,000 bytes.
 ### `ReceivableToken`
 
 An ERC-20 claim on receipts paid to the token contract that can be used as collateral on Midnight.
-Each token redeems for one unit of the asset on a first-come, first-served basis while the contract holds enough receipts.
+Only the immutable settler can call `settle(assets)` once, after approving the deposit. Settlement fixes the redemption rate at the assets deposited divided by the total reported claims, including unminted claims.
+The deposit cannot exceed the reported total, so the rate is at most one asset unit per token. Payouts round down. Direct transfers before or after settlement do not count.
+Direct redemptions and the repayment and liquidation callbacks revert before settlement.
+Assets with reentrant transfer hooks are not supported.
 
-Accounts mint up to the allowances in a single Merkle report, whose root is fixed at deployment.
-Excess receipts can only be withdrawn by minting within the remaining allowances and redeeming.
+Accounts can mint before or after settlement, within the allowances in a single Merkle report whose root and total are fixed at deployment.
 Only whitelisted accounts can receive nonzero transfers. Midnight and the token contract are always whitelisted.
 The immutable whitelister can permanently whitelist an account with `whitelist(account)`, which emits `Whitelist` on every successful call.
 A successful `mint` permanently whitelists the caller and emits `Whitelist` only when first recording the caller.
 
-On markets whose loan token is the asset, borrowers can authorize the token to redeem collateral during repayment.
-Liquidators on those markets can use the token as both receiver and callback to redeem seized tokens without holding them.
+On markets whose loan token is the asset, borrowers can authorize the token to redeem enough collateral to cover repayment, rounding up the tokens burned.
+Liquidators can use the token as both receiver and callback if the seized tokens redeem for enough assets to cover the repayment.
 
 ### `ReceivableTokenFactory`
 
 Deploys `ReceivableToken`s with `CREATE2` from EIP-712 signed parameters and records them in `isReceivableToken`.
-Each token uses the factory's Midnight address, with `signer`, `whitelister`, and the Merkle root fixed at deployment.
-The factory verifies a `signer` signature over `(whitelister, asset, name, symbol, root, nonce)` bound to `(chainId, factory)`, enforces sequential `nonces[signer]`, and derives the `CREATE2` salt from `(signer, nonce)`.
+Each token uses the factory's Midnight address, with `signer`, `whitelister`, `settler`, and the report fixed at deployment.
+The factory verifies a `signer` signature over `(whitelister, settler, asset, name, symbol, root, totalReported, nonce)` bound to `(chainId, factory)`, enforces sequential `nonces[signer]`, and derives the `CREATE2` salt from `(signer, nonce)`.
+The signer attests that `totalReported` is the sum of the report's allowances; the factory does not verify the sum.
 Verifiers should check `isReceivableToken(token)` before trusting `token.signer()` or `token.midnight()`.
 
 ## Libraries

@@ -21,7 +21,7 @@ import {IReceivableToken} from "../src/periphery/receivable-token/interfaces/IRe
 import {Vm} from "../lib/forge-std/src/Vm.sol";
 
 bytes constant CREATE_RECEIVABLE_TOKEN_TYPE =
-    "CreateReceivableToken(address whitelister,address asset,string name,string symbol,bytes32 root,uint256 nonce)";
+    "CreateReceivableToken(address whitelister,address settler,address asset,string name,string symbol,bytes32 root,uint256 totalReported,uint256 nonce)";
 bytes constant EIP712_DOMAIN_TYPE = "EIP712Domain(uint256 chainId,address verifyingContract)";
 
 contract ReceivableTokenTest is BaseTest {
@@ -30,9 +30,11 @@ contract ReceivableTokenTest is BaseTest {
     uint256 internal constant REPORTED = 1_000e18;
     uint256 internal constant OTHER_REPORTED = 500e18;
     uint256 internal constant LENDER_REPORTED = 200e18;
+    uint256 internal constant TOTAL_REPORTED = REPORTED + LENDER_REPORTED;
     uint256 internal constant TICK = MAX_TICK - 400; // price < 1, multiple of the default tick spacing.
 
     address internal payer = makeAddr("payer");
+    address internal settler = makeAddr("settler");
     address internal stranger = makeAddr("stranger");
     address internal signer;
     uint256 internal signerKey;
@@ -66,10 +68,20 @@ contract ReceivableTokenTest is BaseTest {
         bytes32 lenderLeaf = MerkleProofLib.leaf(lender, LENDER_REPORTED);
         bytes32 otherLeaf = MerkleProofLib.leaf(otherMinter, OTHER_REPORTED);
         bytes32 root = _hashPair(leaf, lenderLeaf);
-        token =
-            IReceivableToken(_createToken(signer, signerKey, minter, address(loanToken), "Receivable A", "rA", root));
+        token = IReceivableToken(
+            _createToken(signer, signerKey, minter, address(loanToken), "Receivable A", "rA", root, TOTAL_REPORTED)
+        );
         otherToken = IReceivableToken(
-            _createToken(otherSigner, otherSignerKey, otherMinter, address(loanToken), "Receivable B", "rB", otherLeaf)
+            _createToken(
+                otherSigner,
+                otherSignerKey,
+                otherMinter,
+                address(loanToken),
+                "Receivable B",
+                "rB",
+                otherLeaf,
+                OTHER_REPORTED
+            )
         );
         proof.push(lenderLeaf);
         lenderProof.push(leaf);
@@ -89,20 +101,24 @@ contract ReceivableTokenTest is BaseTest {
         address verifyingFactory,
         uint256 chainId,
         address whitelister,
+        address _settler,
         address asset,
         string memory name,
         string memory symbol,
         bytes32 root,
+        uint256 totalReported,
         uint256 nonce
     ) internal pure returns (Signature memory) {
         bytes32 structHash = keccak256(
             abi.encode(
                 CREATE_RECEIVABLE_TOKEN_TYPEHASH,
                 whitelister,
+                _settler,
                 asset,
                 keccak256(bytes(name)),
                 keccak256(bytes(symbol)),
                 root,
+                totalReported,
                 nonce
             )
         );
@@ -119,12 +135,16 @@ contract ReceivableTokenTest is BaseTest {
         address asset,
         string memory name,
         string memory symbol,
-        bytes32 root
+        bytes32 root,
+        uint256 totalReported
     ) internal returns (address) {
         uint256 nonce = factory.nonces(_signer);
-        Signature memory sig =
-            _signCreate(key, address(factory), block.chainid, whitelister, asset, name, symbol, root, nonce);
-        return factory.createReceivableToken(_signer, whitelister, asset, name, symbol, root, nonce, sig);
+        Signature memory sig = _signCreate(
+            key, address(factory), block.chainid, whitelister, settler, asset, name, symbol, root, totalReported, nonce
+        );
+        return factory.createReceivableToken(
+            _signer, whitelister, settler, asset, name, symbol, root, totalReported, nonce, sig
+        );
     }
 
     function _hashPair(bytes32 a, bytes32 b) internal pure returns (bytes32) {
@@ -173,10 +193,19 @@ contract ReceivableTokenTest is BaseTest {
         token.whitelist(liquidator);
     }
 
-    /// @dev Receipts are plain transfers to the token.
     function _pay(IReceivableToken _token, uint256 amount) internal {
         vm.prank(payer);
         SafeTransferLib.safeTransfer(address(loanToken), address(_token), amount);
+    }
+
+    function _settle(IReceivableToken _token, uint256 amount) internal {
+        address tokenSettler = _token.settler();
+        vm.prank(payer);
+        SafeTransferLib.safeTransfer(address(loanToken), tokenSettler, amount);
+        vm.startPrank(tokenSettler);
+        ERC20Lib.safeApprove(address(loanToken), address(_token), amount);
+        _token.settle(amount);
+        vm.stopPrank();
     }
 
     /// FACTORY ///
@@ -200,12 +229,23 @@ contract ReceivableTokenTest is BaseTest {
         bytes32 root = token.root();
         uint256 nonce = factory.nonces(signer);
         Signature memory sig = _signCreate(
-            signerKey, address(factory), block.chainid, minter, address(loanToken), "Fresh", "FRS", root, nonce
+            signerKey,
+            address(factory),
+            block.chainid,
+            minter,
+            settler,
+            address(loanToken),
+            "Fresh",
+            "FRS",
+            root,
+            TOTAL_REPORTED,
+            nonce
         );
         vm.recordLogs();
         vm.prank(stranger);
-        address created =
-            factory.createReceivableToken(signer, minter, address(loanToken), "Fresh", "FRS", root, nonce, sig);
+        address created = factory.createReceivableToken(
+            signer, minter, settler, address(loanToken), "Fresh", "FRS", root, TOTAL_REPORTED, nonce, sig
+        );
         Vm.Log[] memory logs = vm.getRecordedLogs();
         Vm.Log memory creation = logs[logs.length - 1];
         assertEq(creation.emitter, address(factory), "emitter");
@@ -214,7 +254,9 @@ contract ReceivableTokenTest is BaseTest {
         assertEq(creation.topics[1], bytes32(uint256(uint160(signer))), "signer");
         assertEq(creation.topics[2], bytes32(uint256(uint160(address(loanToken)))), "asset");
         assertEq(creation.topics[3], bytes32(uint256(uint160(created))), "token");
-        assertEq(creation.data, abi.encode(minter, "Fresh", "FRS", root, nonce, stranger), "data");
+        assertEq(
+            creation.data, abi.encode(minter, settler, "Fresh", "FRS", root, TOTAL_REPORTED, nonce, stranger), "data"
+        );
     }
 
     function testTransferFromAllowance(uint256 amount) public {
@@ -253,6 +295,7 @@ contract ReceivableTokenTest is BaseTest {
         assertEq(token.symbol(), "rA", "symbol");
         assertTrue(address(token) != address(otherToken), "distinct");
         assertEq(token.whitelister(), minter, "whitelister");
+        assertEq(token.settler(), settler, "settler");
         assertEq(token.signer(), signer, "signer");
         assertEq(otherToken.signer(), otherSigner, "other signer");
         assertEq(factory.nonces(signer), 1, "signer nonce");
@@ -269,21 +312,46 @@ contract ReceivableTokenTest is BaseTest {
         bytes32 otherRoot = MerkleProofLib.leaf(otherMinter, OTHER_REPORTED);
         assertEq(token.root(), root, "root");
         assertEq(otherToken.root(), otherRoot, "other root");
+        assertEq(token.totalReported(), TOTAL_REPORTED, "reported total");
+        assertEq(otherToken.totalReported(), OTHER_REPORTED, "other reported total");
 
         // Replaying nonce 0 reverts with InvalidNonce.
         Signature memory replaySig = _signCreate(
-            signerKey, address(factory), block.chainid, minter, address(loanToken), "Receivable A", "rA", root, 0
+            signerKey,
+            address(factory),
+            block.chainid,
+            minter,
+            settler,
+            address(loanToken),
+            "Receivable A",
+            "rA",
+            root,
+            TOTAL_REPORTED,
+            0
         );
         vm.expectRevert(IReceivableTokenFactory.InvalidNonce.selector);
-        factory.createReceivableToken(signer, minter, address(loanToken), "Receivable A", "rA", root, 0, replaySig);
+        factory.createReceivableToken(
+            signer, minter, settler, address(loanToken), "Receivable A", "rA", root, TOTAL_REPORTED, 0, replaySig
+        );
 
         // Next sequential nonce succeeds, even when submitted by a stranger.
         Signature memory nextSig = _signCreate(
-            signerKey, address(factory), block.chainid, stranger, address(loanToken), "Fresh", "FRS", root, 1
+            signerKey,
+            address(factory),
+            block.chainid,
+            stranger,
+            settler,
+            address(loanToken),
+            "Fresh",
+            "FRS",
+            root,
+            TOTAL_REPORTED,
+            1
         );
         vm.prank(stranger);
-        address created =
-            factory.createReceivableToken(signer, stranger, address(loanToken), "Fresh", "FRS", root, 1, nextSig);
+        address created = factory.createReceivableToken(
+            signer, stranger, settler, address(loanToken), "Fresh", "FRS", root, TOTAL_REPORTED, 1, nextSig
+        );
         assertTrue(factory.isReceivableToken(created), "fresh registered");
         assertEq(IReceivableToken(created).whitelister(), stranger, "fresh whitelister");
         assertEq(IReceivableToken(created).signer(), signer, "fresh signer");
@@ -293,10 +361,22 @@ contract ReceivableTokenTest is BaseTest {
     function testCreateReceivableTokenInvalidNonce() public {
         bytes32 root = token.root();
         Signature memory sig = _signCreate(
-            signerKey, address(factory), block.chainid, minter, address(loanToken), "Wrong Nonce", "WN", root, 2
+            signerKey,
+            address(factory),
+            block.chainid,
+            minter,
+            settler,
+            address(loanToken),
+            "Wrong Nonce",
+            "WN",
+            root,
+            TOTAL_REPORTED,
+            2
         );
         vm.expectRevert(IReceivableTokenFactory.InvalidNonce.selector);
-        factory.createReceivableToken(signer, minter, address(loanToken), "Wrong Nonce", "WN", root, 2, sig);
+        factory.createReceivableToken(
+            signer, minter, settler, address(loanToken), "Wrong Nonce", "WN", root, TOTAL_REPORTED, 2, sig
+        );
         assertEq(factory.nonces(signer), 1, "nonce unchanged");
     }
 
@@ -304,50 +384,119 @@ contract ReceivableTokenTest is BaseTest {
         bytes32 root = token.root();
         uint256 nonce = factory.nonces(signer);
         Signature memory validSig = _signCreate(
-            signerKey, address(factory), block.chainid, minter, address(loanToken), "Signed", "SIG", root, nonce
+            signerKey,
+            address(factory),
+            block.chainid,
+            minter,
+            settler,
+            address(loanToken),
+            "Signed",
+            "SIG",
+            root,
+            TOTAL_REPORTED,
+            nonce
         );
 
         // Wrong signer key.
         Signature memory wrongKeySig = _signCreate(
-            otherSignerKey, address(factory), block.chainid, minter, address(loanToken), "Signed", "SIG", root, nonce
+            otherSignerKey,
+            address(factory),
+            block.chainid,
+            minter,
+            settler,
+            address(loanToken),
+            "Signed",
+            "SIG",
+            root,
+            TOTAL_REPORTED,
+            nonce
         );
         vm.expectRevert(IReceivableTokenFactory.InvalidSignature.selector);
-        factory.createReceivableToken(signer, minter, address(loanToken), "Signed", "SIG", root, nonce, wrongKeySig);
+        factory.createReceivableToken(
+            signer, minter, settler, address(loanToken), "Signed", "SIG", root, TOTAL_REPORTED, nonce, wrongKeySig
+        );
 
         // ecrecover returns address(0) when v is invalid.
         Signature memory zeroSig = Signature({v: 0, r: validSig.r, s: validSig.s});
         vm.expectRevert(IReceivableTokenFactory.InvalidSignature.selector);
-        factory.createReceivableToken(signer, minter, address(loanToken), "Signed", "SIG", root, nonce, zeroSig);
+        factory.createReceivableToken(
+            signer, minter, settler, address(loanToken), "Signed", "SIG", root, TOTAL_REPORTED, nonce, zeroSig
+        );
 
         // Tampered parameters all fail signature verification.
         vm.expectRevert(IReceivableTokenFactory.InvalidSignature.selector);
-        factory.createReceivableToken(signer, stranger, address(loanToken), "Signed", "SIG", root, nonce, validSig);
+        factory.createReceivableToken(
+            signer, stranger, settler, address(loanToken), "Signed", "SIG", root, TOTAL_REPORTED, nonce, validSig
+        );
 
         vm.expectRevert(IReceivableTokenFactory.InvalidSignature.selector);
-        factory.createReceivableToken(signer, minter, address(otherToken), "Signed", "SIG", root, nonce, validSig);
+        factory.createReceivableToken(
+            signer, minter, stranger, address(loanToken), "Signed", "SIG", root, TOTAL_REPORTED, nonce, validSig
+        );
 
         vm.expectRevert(IReceivableTokenFactory.InvalidSignature.selector);
-        factory.createReceivableToken(signer, minter, address(loanToken), "Tampered", "SIG", root, nonce, validSig);
+        factory.createReceivableToken(
+            signer, minter, settler, address(otherToken), "Signed", "SIG", root, TOTAL_REPORTED, nonce, validSig
+        );
 
         vm.expectRevert(IReceivableTokenFactory.InvalidSignature.selector);
-        factory.createReceivableToken(signer, minter, address(loanToken), "Signed", "TMP", root, nonce, validSig);
+        factory.createReceivableToken(
+            signer, minter, settler, address(loanToken), "Tampered", "SIG", root, TOTAL_REPORTED, nonce, validSig
+        );
+
+        vm.expectRevert(IReceivableTokenFactory.InvalidSignature.selector);
+        factory.createReceivableToken(
+            signer, minter, settler, address(loanToken), "Signed", "TMP", root, TOTAL_REPORTED, nonce, validSig
+        );
 
         bytes32 otherRoot = otherToken.root();
         vm.expectRevert(IReceivableTokenFactory.InvalidSignature.selector);
-        factory.createReceivableToken(signer, minter, address(loanToken), "Signed", "SIG", otherRoot, nonce, validSig);
+        factory.createReceivableToken(
+            signer, minter, settler, address(loanToken), "Signed", "SIG", otherRoot, TOTAL_REPORTED, nonce, validSig
+        );
+
+        vm.expectRevert(IReceivableTokenFactory.InvalidSignature.selector);
+        factory.createReceivableToken(
+            signer, minter, settler, address(loanToken), "Signed", "SIG", root, TOTAL_REPORTED + 1, nonce, validSig
+        );
 
         // Wrong chainId in domain separator.
         Signature memory wrongChainSig = _signCreate(
-            signerKey, address(factory), block.chainid + 1, minter, address(loanToken), "Signed", "SIG", root, nonce
+            signerKey,
+            address(factory),
+            block.chainid + 1,
+            minter,
+            settler,
+            address(loanToken),
+            "Signed",
+            "SIG",
+            root,
+            TOTAL_REPORTED,
+            nonce
         );
         vm.expectRevert(IReceivableTokenFactory.InvalidSignature.selector);
-        factory.createReceivableToken(signer, minter, address(loanToken), "Signed", "SIG", root, nonce, wrongChainSig);
+        factory.createReceivableToken(
+            signer, minter, settler, address(loanToken), "Signed", "SIG", root, TOTAL_REPORTED, nonce, wrongChainSig
+        );
 
         // Wrong factory (verifyingContract) in domain separator.
-        Signature memory wrongFactorySig =
-            _signCreate(signerKey, stranger, block.chainid, minter, address(loanToken), "Signed", "SIG", root, nonce);
+        Signature memory wrongFactorySig = _signCreate(
+            signerKey,
+            stranger,
+            block.chainid,
+            minter,
+            settler,
+            address(loanToken),
+            "Signed",
+            "SIG",
+            root,
+            TOTAL_REPORTED,
+            nonce
+        );
         vm.expectRevert(IReceivableTokenFactory.InvalidSignature.selector);
-        factory.createReceivableToken(signer, minter, address(loanToken), "Signed", "SIG", root, nonce, wrongFactorySig);
+        factory.createReceivableToken(
+            signer, minter, settler, address(loanToken), "Signed", "SIG", root, TOTAL_REPORTED, nonce, wrongFactorySig
+        );
 
         assertEq(factory.nonces(signer), nonce, "nonce unchanged");
     }
@@ -356,18 +505,33 @@ contract ReceivableTokenTest is BaseTest {
         bytes32 root = token.root();
         vm.mockCall(address(loanToken), abi.encodeWithSelector(IERC20.decimals.selector), abi.encode(uint8(6)));
         vm.expectEmit();
-        emit IReceivableToken.Constructor(address(midnight), address(loanToken), minter, signer, "Six", "SIX", 6, root);
-        IReceivableToken created =
-            IReceivableToken(_createToken(signer, signerKey, minter, address(loanToken), "Six", "SIX", root));
+        emit IReceivableToken.Constructor(
+            address(midnight), address(loanToken), minter, settler, signer, "Six", "SIX", 6, root, TOTAL_REPORTED
+        );
+        IReceivableToken created = IReceivableToken(
+            _createToken(signer, signerKey, minter, address(loanToken), "Six", "SIX", root, TOTAL_REPORTED)
+        );
         assertEq(created.decimals(), 6, "decimals");
 
         vm.clearMockedCalls();
         uint256 nonce = factory.nonces(signer);
         Signature memory sig = _signCreate(
-            signerKey, address(factory), block.chainid, minter, address(loanToken), "None", "NONE", root, nonce
+            signerKey,
+            address(factory),
+            block.chainid,
+            minter,
+            settler,
+            address(loanToken),
+            "None",
+            "NONE",
+            root,
+            TOTAL_REPORTED,
+            nonce
         );
         vm.expectRevert();
-        factory.createReceivableToken(signer, minter, address(loanToken), "None", "NONE", root, nonce, sig);
+        factory.createReceivableToken(
+            signer, minter, settler, address(loanToken), "None", "NONE", root, TOTAL_REPORTED, nonce, sig
+        );
     }
 
     /// MINT ///
@@ -391,10 +555,10 @@ contract ReceivableTokenTest is BaseTest {
 
     function testRedeemingDoesNotRestoreMintingCapacity() public {
         _mint(REPORTED);
-        _pay(token, REPORTED + 1);
+        _settle(token, TOTAL_REPORTED);
         vm.prank(minter);
         token.redeem(REPORTED, minter);
-        assertEq(token.cash(), 1, "excess receipts");
+        assertEq(loanToken.balanceOf(address(token)), LENDER_REPORTED, "cash reserved for unminted claims");
         vm.expectRevert(IReceivableToken.ExceedsReceivables.selector);
         _mint(1);
     }
@@ -445,62 +609,206 @@ contract ReceivableTokenTest is BaseTest {
         assertFalse(token.isWhitelisted(stranger), "stranger not whitelisted");
     }
 
-    /// EXCESS RECEIPTS ///
+    /// SETTLEMENT ///
 
-    function testExcessReceiptsAreExtractedByMintingAndRedeeming() public {
+    function testSettlePullsAssetsFromSettler() public {
+        uint256 assets = 42e18;
+        deal(address(loanToken), settler, assets);
+        assertFalse(token.settled(), "initially unsettled");
+
+        vm.startPrank(settler);
+        ERC20Lib.safeApprove(address(loanToken), address(token), assets);
+        vm.expectEmit(address(token));
+        emit IReceivableToken.Settle(settler, assets);
+        token.settle(assets);
+        vm.stopPrank();
+
+        assertTrue(token.settled(), "settled");
+        assertEq(token.settledAssets(), assets, "settlement amount");
+        assertEq(loanToken.balanceOf(settler), 0, "deposit pulled");
+        assertEq(loanToken.balanceOf(address(token)), assets, "deposit received");
+    }
+
+    function testSettleOnlySettler() public {
+        vm.prank(minter);
+        vm.expectRevert(IReceivableToken.NotSettler.selector);
+        token.settle(0);
+
+        vm.prank(stranger);
+        vm.expectRevert(IReceivableToken.NotSettler.selector);
+        token.settle(0);
+        assertFalse(token.settled(), "still unsettled");
+    }
+
+    function testSettleOnlyOnceEvenWithZeroAssets() public {
+        _settle(token, 0);
+        vm.prank(settler);
+        vm.expectRevert(IReceivableToken.AlreadySettled.selector);
+        token.settle(0);
+    }
+
+    function testSettleCannotExceedReportedTotal() public {
+        vm.prank(settler);
+        vm.expectRevert(IReceivableToken.ExceedsReceivables.selector);
+        token.settle(TOTAL_REPORTED + 1);
+        assertFalse(token.settled(), "still unsettled");
+    }
+
+    function testExcessReceiptsDoNotRaiseRedemptionAbovePar() public {
         _mint(300e18);
-        _pay(token, 500e18);
+        _pay(token, 200e18);
+        _settle(token, TOTAL_REPORTED);
 
-        // The minter takes the 200 of excess by minting within its allowance and redeeming.
+        vm.prank(minter);
+        token.redeem(100e18, minter);
+        assertEq(loanToken.balanceOf(minter), 100e18, "redemption capped at par");
+
+        // Newly minted claims also redeem at par.
         _mint(200e18);
         vm.prank(minter);
         token.redeem(200e18, minter);
-        assertEq(loanToken.balanceOf(minter), 200e18, "extracted");
-        assertEq(token.cash(), 300e18, "cash still backs the outstanding tokens");
-        assertEq(token.totalSupply(), 300e18, "supply");
+        assertEq(loanToken.balanceOf(minter), 300e18, "redeemed at par");
+        assertEq(loanToken.balanceOf(address(token)), TOTAL_REPORTED - 100e18, "cash left");
+        assertEq(token.totalSupply(), 200e18, "supply");
 
-        // Beyond the cash held, minting works but redeeming waits for the receipts.
-        _mint(300e18);
+        _mint(500e18);
+        vm.prank(lender);
+        token.mint(LENDER_REPORTED, LENDER_REPORTED, lenderProof);
         vm.prank(minter);
-        vm.expectRevert(IReceivableToken.InsufficientCash.selector);
-        token.redeem(300e18 + 1, minter);
+        token.redeem(700e18, minter);
+        vm.prank(lender);
+        token.redeem(LENDER_REPORTED, lender);
+        assertEq(loanToken.balanceOf(address(token)), 200e18, "excess remains");
     }
 
     /// REDEEM ///
+
+    function testRedeemBeforeSettlement() public {
+        _mint(1);
+        vm.prank(minter);
+        vm.expectRevert(IReceivableToken.NotSettled.selector);
+        token.redeem(1, minter);
+        assertEq(token.balanceOf(minter), 1, "no burn");
+    }
+
+    function testDirectTransfersDoNotChangeShortfallRedemptionRate() public {
+        _mint(100e18);
+        _pay(token, TOTAL_REPORTED);
+        _settle(token, TOTAL_REPORTED / 2);
+
+        vm.prank(minter);
+        token.redeem(50e18, minter);
+        assertEq(loanToken.balanceOf(minter), 25e18, "transfer before settlement ignored");
+
+        _pay(token, 100e18);
+        vm.prank(minter);
+        token.redeem(50e18, minter);
+        assertEq(loanToken.balanceOf(minter), 50e18, "transfer after settlement ignored");
+    }
 
     function testRedeemAtFace(uint256 amount) public {
         amount = bound(amount, 1, REPORTED);
         _mint(amount);
         vm.prank(minter);
         token.transfer(lender, amount);
-        _pay(token, amount);
+        _settle(token, TOTAL_REPORTED);
 
         vm.expectEmit(address(token));
         emit IReceivableToken.Transfer(lender, address(0), amount);
         vm.expectEmit(address(token));
-        emit IReceivableToken.Redeem(lender, lender, amount);
+        emit IReceivableToken.Redeem(lender, lender, amount, amount);
         vm.prank(lender);
         token.redeem(amount, lender);
 
         assertEq(loanToken.balanceOf(lender), 10 * REPORTED + amount, "lender cash");
         assertEq(token.totalSupply(), 0, "supply");
-        assertEq(token.cash(), 0, "cash");
+        assertEq(loanToken.balanceOf(address(token)), TOTAL_REPORTED - amount, "cash");
     }
 
-    function testRedeemRequiresCash() public {
-        _mint(100e18);
-        _pay(token, 60e18);
+    function testRedeemShortfallInEitherOrder(bool lenderFirst) public {
+        uint256 shares = TOTAL_REPORTED / 2;
+        _mint(REPORTED);
+        vm.prank(lender);
+        token.mint(LENDER_REPORTED, LENDER_REPORTED, lenderProof);
         vm.prank(minter);
-        vm.expectRevert(IReceivableToken.InsufficientCash.selector);
-        token.redeem(60e18 + 1, minter);
+        token.transfer(lender, REPORTED - shares);
+        _settle(token, 60e18);
+
+        address first = lenderFirst ? lender : minter;
+        address second = lenderFirst ? minter : lender;
+        uint256 lenderBalance = loanToken.balanceOf(lender);
+        vm.expectEmit(address(token));
+        emit IReceivableToken.Redeem(first, first, shares, 30e18);
+        vm.prank(first);
+        token.redeem(shares, first);
+        assertEq(loanToken.balanceOf(address(token)), 30e18, "cash left for the other holder");
+        vm.prank(second);
+        token.redeem(shares, second);
+
+        assertEq(loanToken.balanceOf(minter), 30e18, "minter assets");
+        assertEq(loanToken.balanceOf(lender), lenderBalance + 30e18, "lender assets");
+        assertEq(loanToken.balanceOf(address(token)), 0, "all assets redeemed");
+        assertEq(token.totalSupply(), 0, "all tokens burned");
+    }
+
+    function testShortfallReservesAssetsForUnmintedClaims() public {
+        bytes32 minterLeaf = MerkleProofLib.leaf(minter, 50);
+        bytes32 lenderLeaf = MerkleProofLib.leaf(lender, 50);
+        bytes32 root = _hashPair(minterLeaf, lenderLeaf);
+        IReceivableToken claim =
+            IReceivableToken(_createToken(signer, signerKey, minter, address(loanToken), "Claim", "CLM", root, 100));
+        bytes32[] memory claimProof = new bytes32[](1);
+        claimProof[0] = lenderLeaf;
+        _settle(claim, 50);
+
+        vm.startPrank(minter);
+        claim.mint(50, 50, claimProof);
+        claim.redeem(50, minter);
+        vm.stopPrank();
+        assertEq(loanToken.balanceOf(minter), 25, "first claimant assets");
+        assertEq(claim.totalSupply(), 0, "no minted claims left");
+        assertEq(loanToken.balanceOf(address(claim)), 25, "cash reserved for the unminted claim");
+
+        uint256 lenderBalance = loanToken.balanceOf(lender);
+        claimProof[0] = minterLeaf;
+        vm.startPrank(lender);
+        claim.mint(50, 50, claimProof);
+        claim.redeem(50, lender);
+        vm.stopPrank();
+        assertEq(loanToken.balanceOf(lender) - lenderBalance, 25, "second claimant assets");
+        assertEq(loanToken.balanceOf(address(claim)), 0, "no cash left");
+    }
+
+    function testRedeemRoundsAssetsDown() public {
+        _mint(3);
+        uint256 settlement = TOTAL_REPORTED * 2 / 3;
+        _settle(token, settlement);
         vm.prank(minter);
-        token.redeem(60e18, minter);
-        assertEq(loanToken.balanceOf(minter), 60e18, "cash");
+        token.redeem(2, minter);
+        assertEq(loanToken.balanceOf(minter), 1, "assets rounded down");
+        assertEq(loanToken.balanceOf(address(token)), settlement - 1, "cash left");
+    }
+
+    function testRedeemWithNoCash() public {
+        _mint(1);
+        _settle(token, 0);
+        vm.prank(minter);
+        token.redeem(1, minter);
+        assertEq(loanToken.balanceOf(minter), 0, "no assets received");
+        assertEq(token.totalSupply(), 0, "token burned");
+    }
+
+    function testRedeemZeroWithNoSupply() public {
+        _settle(token, 0);
+        vm.prank(minter);
+        token.redeem(0, minter);
+        assertEq(loanToken.balanceOf(minter), 0, "no assets received");
+        assertEq(token.totalSupply(), 0, "supply unchanged");
     }
 
     function testRedeemInsufficientBalance() public {
         _mint(1);
-        _pay(token, 2);
+        _settle(token, 2);
         vm.prank(minter);
         vm.expectRevert(IReceivableToken.InsufficientBalance.selector);
         token.redeem(2, minter);
@@ -521,6 +829,10 @@ contract ReceivableTokenTest is BaseTest {
     }
 
     function testWhitelistOnlyWhitelister() public {
+        vm.prank(settler);
+        vm.expectRevert(IReceivableToken.NotWhitelister.selector);
+        token.whitelist(stranger);
+
         vm.prank(stranger);
         vm.expectRevert(IReceivableToken.NotWhitelister.selector);
         token.whitelist(stranger);
@@ -606,14 +918,14 @@ contract ReceivableTokenTest is BaseTest {
         vm.expectEmit(address(token));
         emit IReceivableToken.Transfer(address(token), address(0), units);
         vm.expectEmit(address(token));
-        emit IReceivableToken.RedeemRepaid(id, minter, units);
+        emit IReceivableToken.RedeemRepaid(id, minter, units, units);
         _repayThroughToken(market, units);
 
         assertEq(midnight.debt(id, minter), 0, "debt repaid");
         assertEq(midnight.collateral(id, minter, 0), collateral - units, "remaining collateral");
         assertEq(token.balanceOf(address(token)), 0, "tokens burned");
         assertEq(token.totalSupply(), collateral - units, "supply");
-        assertEq(token.cash(), collateral - units, "cash");
+        assertEq(loanToken.balanceOf(address(token)), TOTAL_REPORTED - units, "cash");
         assertEq(loanToken.balanceOf(minter), balanceBefore, "borrower assets untouched");
         assertEq(loanToken.allowance(address(token), address(midnight)), 0, "approval spent");
         assertEq(midnight.withdrawable(id), units, "withdrawable");
@@ -629,6 +941,25 @@ contract ReceivableTokenTest is BaseTest {
         assertEq(midnight.debt(id, minter), units - repaid, "remaining debt");
         assertEq(midnight.collateral(id, minter, 0), collateral - repaid, "remaining collateral");
         assertTrue(midnight.isHealthy(market, id, minter), "healthy");
+    }
+
+    function testRepayThroughTokenWithShortfallRoundsTokensUp() public {
+        Market memory market = _market(LLTV);
+        bytes32 id = toId(market);
+        uint256 units = 600e18;
+        uint256 collateral = _borrow(market, units);
+        _settle(token, TOTAL_REPORTED - 1);
+        _authorizeRepay();
+
+        uint256 burned = units + 1;
+        vm.expectEmit(address(token));
+        emit IReceivableToken.RedeemRepaid(id, minter, units, burned);
+        _repayThroughToken(market, units);
+
+        assertEq(midnight.debt(id, minter), 0, "debt repaid");
+        assertEq(midnight.collateral(id, minter, 0), collateral - burned, "remaining collateral");
+        assertEq(token.totalSupply(), collateral - burned, "supply");
+        assertEq(loanToken.balanceOf(address(token)), TOTAL_REPORTED - 1 - units, "cash");
     }
 
     function testOnRepayOnlyMidnight() public {
@@ -653,12 +984,23 @@ contract ReceivableTokenTest is BaseTest {
 
     function testOnRepayInsufficientCash() public {
         Market memory market = _market(LLTV);
-        (uint256 units,) = _borrowAndPay(market);
+        uint256 units = 600e18;
+        _borrow(market, units);
+        _settle(token, units - 1);
+        _pay(token, 1);
         _authorizeRepay();
-        deal(address(loanToken), address(token), units - 1);
         vm.expectRevert(IReceivableToken.InsufficientCash.selector);
         _repayThroughToken(market, units);
         assertEq(midnight.debt(toId(market), minter), units, "debt unchanged");
+    }
+
+    function testOnRepayBeforeSettlement() public {
+        Market memory market = _market(LLTV);
+        uint256 units = 600e18;
+        _borrow(market, units);
+        _authorizeRepay();
+        vm.expectRevert(IReceivableToken.NotSettled.selector);
+        _repayThroughToken(market, units);
     }
 
     function testOnRepayMalformedData() public {
@@ -677,7 +1019,8 @@ contract ReceivableTokenTest is BaseTest {
 
     function testOnRepayCannotSelectVictim() public {
         Market memory market = _market(LLTV);
-        (uint256 units, uint256 collateral) = _borrowAndPay(market, 300e18);
+        uint256 units = 300e18;
+        uint256 collateral = _borrow(market, units);
         _authorizeRepay();
         _mint(collateral);
         vm.prank(stranger);
@@ -685,6 +1028,7 @@ contract ReceivableTokenTest is BaseTest {
         vm.prank(minter);
         midnight.supplyCollateral(market, 0, collateral, stranger);
         take(units, stranger, _buyOffer(market));
+        _settle(token, TOTAL_REPORTED);
         vm.prank(stranger);
         midnight.setIsAuthorized(address(token), true, stranger);
         assertFalse(token.isWhitelisted(stranger), "borrower has no whitelist leaf");
@@ -700,9 +1044,10 @@ contract ReceivableTokenTest is BaseTest {
 
     function testOnRepayZeroUnits() public {
         Market memory market = _market();
+        _settle(token, 0);
         _authorizeRepay();
         _repayThroughToken(market, 0);
-        assertEq(token.cash(), 0, "no cash needed");
+        assertEq(loanToken.balanceOf(address(token)), 0, "no cash needed");
     }
 
     /// LIQUIDATIONS ///
@@ -713,13 +1058,17 @@ contract ReceivableTokenTest is BaseTest {
     }
 
     function _borrowAndPay(Market memory market, uint256 units) internal returns (uint256, uint256 collateral) {
+        collateral = _borrow(market, units);
+        _settle(token, TOTAL_REPORTED);
+        return (units, collateral);
+    }
+
+    function _borrow(Market memory market, uint256 units) internal returns (uint256 collateral) {
         collateral = units.mulDivUp(WAD, LLTV);
         _mint(collateral);
         vm.prank(minter);
         midnight.supplyCollateral(market, 0, collateral, minter);
         take(units, minter, _buyOffer(market));
-        _pay(token, collateral);
-        return (units, collateral);
     }
 
     function _liquidateThroughToken(Market memory market, uint256 repaidUnits) internal returns (uint256, uint256) {
@@ -739,7 +1088,7 @@ contract ReceivableTokenTest is BaseTest {
         vm.expectEmit(address(token));
         emit IReceivableToken.Transfer(address(token), address(0), seized);
         vm.expectEmit(address(token));
-        emit IReceivableToken.RedeemSeized(stranger, id, minter, seized, units);
+        emit IReceivableToken.RedeemSeized(stranger, id, minter, seized, units, seized);
         (uint256 seizedAssets, uint256 repaid) = _liquidateThroughToken(market, units);
 
         assertEq(seizedAssets, seized, "seized");
@@ -750,9 +1099,29 @@ contract ReceivableTokenTest is BaseTest {
         assertEq(token.balanceOf(address(token)), 0, "seized tokens burned");
         assertEq(token.balanceOf(stranger), 0, "liquidator holds no token");
         assertEq(token.totalSupply(), collateral - seized, "supply");
-        assertEq(token.cash(), collateral - seized, "cash backs the remaining supply");
+        assertEq(loanToken.balanceOf(address(token)), TOTAL_REPORTED - seized, "cash backs the remaining claims");
         assertEq(loanToken.allowance(address(token), address(midnight)), 0, "allowance spent");
         assertEq(midnight.withdrawable(id), units, "lender can withdraw");
+    }
+
+    function testLiquidationThroughTokenWithShortfallRoundsAssetsDown() public {
+        Market memory market = _market(LLTV);
+        bytes32 id = toId(market);
+        uint256 units = 600e18;
+        uint256 collateral = _borrow(market, units);
+        _settle(token, TOTAL_REPORTED - 1);
+        vm.warp(maturity + 1 hours);
+
+        uint256 seized = units.mulDivDown(maxLif(LLTV, LIQUIDATION_CURSOR), WAD);
+        uint256 assets = seized - 1;
+        vm.expectEmit(address(token));
+        emit IReceivableToken.RedeemSeized(stranger, id, minter, seized, units, assets);
+        _liquidateThroughToken(market, units);
+
+        assertEq(midnight.debt(id, minter), 0, "debt repaid");
+        assertEq(loanToken.balanceOf(stranger), assets - units, "liquidator profit");
+        assertEq(token.totalSupply(), collateral - seized, "supply");
+        assertEq(loanToken.balanceOf(address(token)), TOTAL_REPORTED - 1 - assets, "cash");
     }
 
     function testNonWhitelistedLiquidatorCannotKeepCollateral() public {
@@ -825,23 +1194,28 @@ contract ReceivableTokenTest is BaseTest {
         vm.warp(maturity + 1);
         oracle1.setPrice(2e36);
 
-        // Above the incentive, the repaid units exceed the seized tokens, so paying the liquidator underflows.
-        vm.expectRevert(abi.encodeWithSignature("Panic(uint256)", 0x11));
+        // Above the incentive, the seized tokens do not redeem for enough assets.
+        vm.expectRevert(IReceivableToken.InvalidLiquidation.selector);
         _liquidateThroughToken(market, units);
     }
 
-    function testOnLiquidateInsufficientCash() public {
+    function testOnLiquidateRevertsWhenSeizedValueDoesNotCoverRepayment() public {
         Market memory market = _market(LLTV);
         uint256 units = 600e18;
-        uint256 collateral = units.mulDivUp(WAD, LLTV);
-        _mint(collateral);
-        vm.prank(minter);
-        midnight.supplyCollateral(market, 0, collateral, minter);
-        take(units, minter, _buyOffer(market));
+        _borrow(market, units);
+        _settle(token, units);
         vm.warp(maturity + 1 hours);
 
-        // The receipts have not arrived.
-        vm.expectRevert(IReceivableToken.InsufficientCash.selector);
+        vm.expectRevert(IReceivableToken.InvalidLiquidation.selector);
+        _liquidateThroughToken(market, units);
+    }
+
+    function testOnLiquidateBeforeSettlement() public {
+        Market memory market = _market(LLTV);
+        uint256 units = 600e18;
+        _borrow(market, units);
+        vm.warp(maturity + 1 hours);
+        vm.expectRevert(IReceivableToken.NotSettled.selector);
         _liquidateThroughToken(market, units);
     }
 
@@ -909,8 +1283,8 @@ contract ReceivableTokenTest is BaseTest {
         assertEq(loanToken.balanceOf(minter), sellerAssets, "minter balance");
 
         // The receipts arrive, backing the collateral.
-        _pay(token, units);
-        assertEq(token.cash(), units, "cash");
+        _settle(token, TOTAL_REPORTED);
+        assertEq(loanToken.balanceOf(address(token)), TOTAL_REPORTED, "cash");
 
         // After maturity, a whitelisted liquidator repays the debt, seizes the collateral and redeems it at face.
         vm.warp(maturity + 1);
