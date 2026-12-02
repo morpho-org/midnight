@@ -51,7 +51,11 @@ Calldata is limited to 1,000,000 bytes.
 An ERC-20 claim on receipts paid to the token contract that can be used as collateral on Midnight.
 Each token redeems for one unit of the asset on a first-come, first-served basis while the contract holds enough receipts.
 
-Accounts mint up to the allowances in a single Merkle report, whose root is fixed at deployment.
+The signer can call `setMintAllowance(account, amount)` directly. Anyone can call `setMintAllowanceWithSig` with the signer's EIP-712 signature over
+`SetMintAllowance(uint256 nonce,address account,uint256 amount)` using the token's creation nonce.
+The EIP-712 domain uses the chain ID and the factory as verifying contract, so the signer does not need the token address.
+An account's allowance can be set only once across both methods. Use `multicall` to submit several allowances in one transaction; if any call reverts, the entire transaction reverts.
+An account with a set allowance can call `mint(amount)` to draw it down. An allowance of zero only permits `mint(0)`.
 Excess receipts can only be withdrawn by minting within the remaining allowances and redeeming.
 Only whitelisted accounts can receive nonzero transfers. Midnight and the token contract are always whitelisted.
 The immutable whitelister can permanently whitelist an account with `whitelist(account)`, which emits `Whitelist` on every successful call.
@@ -62,10 +66,14 @@ Liquidators on those markets can use the token as both receiver and callback to 
 
 ### `ReceivableTokenFactory`
 
-Deploys `ReceivableToken`s with `CREATE2` from EIP-712 signed parameters and records them in `isReceivableToken`.
-Each token uses the factory's Midnight address, with `signer`, `whitelister`, and the Merkle root fixed at deployment.
-The factory verifies a `signer` signature over `(whitelister, asset, name, symbol, root, nonce)` bound to `(chainId, factory)`, enforces sequential `nonces[signer]`, and derives the `CREATE2` salt from `(signer, nonce)`.
-Verifiers should check `isReceivableToken(token)` before trusting `token.signer()` or `token.midnight()`.
+Anyone can relay the signer's EIP-712 authorization to deploy a `ReceivableToken` using
+`CreateReceivableToken(address whitelister,address asset,string name,string symbol,uint256 nonce)`.
+The domain uses the chain ID and factory address. Each successful deployment advances `nonces(signer)` by one.
+Each token uses the factory's Midnight address, with a nonzero `signer` and a `whitelister` fixed at deployment.
+The `CREATE2` salt is `keccak256(abi.encode(signer, nonce))`. The token address can be computed off-chain from the
+factory address, this salt, and the hash of the token's creation code. `isReceivableToken(token)` reports whether
+the factory has deployed it.
+Sign only one set of deployment parameters per nonce: any signed allowances for that nonce apply to whichever authorized deployment is relayed first.
 
 ## Libraries
 

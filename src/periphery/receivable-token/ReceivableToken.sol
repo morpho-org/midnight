@@ -7,8 +7,13 @@ import {IMidnight, Market} from "../../interfaces/IMidnight.sol";
 import {SafeTransferLib} from "../../libraries/SafeTransferLib.sol";
 import {ERC20Lib} from "../libraries/ERC20Lib.sol";
 import {IERC20} from "./interfaces/IERC20.sol";
-import {MerkleProofLib} from "./libraries/MerkleProofLib.sol";
-import {IReceivableToken} from "./interfaces/IReceivableToken.sol";
+import {IReceivableTokenFactory, ReceivableTokenDeployment} from "./interfaces/IReceivableTokenFactory.sol";
+import {
+    IReceivableToken,
+    Signature,
+    SET_MINT_ALLOWANCE_TYPEHASH,
+    EIP712_DOMAIN_TYPEHASH
+} from "./interfaces/IReceivableToken.sol";
 
 /// @dev Claims on the receipts paid to this contract, meant to be used as collateral on Midnight.
 ///
@@ -17,9 +22,8 @@ import {IReceivableToken} from "./interfaces/IReceivableToken.sol";
 /// unit of the asset as long as the contract holds it.
 ///
 /// REPORT
-/// @dev The immutable `root` commits to a report of `(account, reported)` leaves, where `reported` is the cumulative
-/// amount that `account` may mint. Excess receipts can only be extracted by minting within the fixed allowances
-/// and redeeming.
+/// @dev The signer can set an account's mint allowance once, directly or by signing the nonce, account and amount.
+/// Excess receipts can only be extracted by minting within the remaining allowances and redeeming.
 ///
 /// REDEMPTIONS
 /// @dev Tokens redeem one for one, first come, first served: if the receipts fall short, the last holders to redeem
@@ -58,17 +62,22 @@ import {IReceivableToken} from "./interfaces/IReceivableToken.sol";
 /// @dev A partial repayment reverts if withdrawing the redeemed collateral leaves the position unhealthy.
 ///
 /// TRUST
-/// @dev The report fixes who may mint and how much. Holders trust `signer` (verified by the factory over all
-/// deployment parameters), `whitelister` to whitelist other holders, and the payers to pay the receivables.
-/// @dev `midnight` and `signer` are only guaranteed for tokens registered in `ReceivableTokenFactory.isReceivableToken`.
+/// @dev Holders trust `signer` to attest to the report, `whitelister` to whitelist other holders, and the payers to pay
+/// the receivables. The factory verifies the signer's authorization for the token's deployment parameters.
 contract ReceivableToken is IReceivableToken {
+    struct MintAllowance {
+        uint256 remaining;
+        bool isSet;
+    }
+
     /// STORAGE ///
     address public immutable midnight;
     address public immutable asset;
     address public immutable whitelister;
     address public immutable signer;
+    address public immutable factory;
+    uint256 public immutable nonce;
     uint8 public immutable decimals;
-    bytes32 public immutable root;
 
     string public name;
     string public symbol;
@@ -76,29 +85,66 @@ contract ReceivableToken is IReceivableToken {
     uint256 public totalSupply;
     mapping(address account => uint256) public balanceOf;
     mapping(address owner => mapping(address spender => uint256)) public allowance;
-    /// @dev Total tokens minted by the account.
-    mapping(address account => uint256) public minted;
+    mapping(address account => MintAllowance) internal _mintAllowances;
 
     /// CONSTRUCTOR ///
 
-    constructor(
-        address _midnight,
-        address _asset,
-        address _whitelister,
-        address _signer,
-        string memory _name,
-        string memory _symbol,
-        bytes32 _root
-    ) {
-        midnight = _midnight;
-        asset = _asset;
-        whitelister = _whitelister;
-        signer = _signer;
-        decimals = IERC20(_asset).decimals();
-        root = _root;
-        name = _name;
-        symbol = _symbol;
-        emit Constructor(_midnight, _asset, _whitelister, _signer, _name, _symbol, decimals, _root);
+    constructor() {
+        factory = msg.sender;
+        ReceivableTokenDeployment memory parameters = IReceivableTokenFactory(factory).deploymentParameters();
+        midnight = IReceivableTokenFactory(factory).midnight();
+        asset = parameters.asset;
+        whitelister = parameters.whitelister;
+        signer = parameters.signer;
+        nonce = parameters.nonce;
+        decimals = IERC20(asset).decimals();
+        name = parameters.name;
+        symbol = parameters.symbol;
+        emit Constructor(midnight, asset, whitelister, signer, name, symbol, decimals);
+    }
+
+    /// MULTICALL ///
+
+    function multicall(bytes[] calldata calls) external {
+        for (uint256 i = 0; i < calls.length; i++) {
+            (bool success, bytes memory returnData) = address(this).delegatecall(calls[i]);
+            if (!success) {
+                assembly ("memory-safe") {
+                    revert(add(returnData, 0x20), mload(returnData))
+                }
+            }
+        }
+    }
+
+    /// REPORT FUNCTIONS ///
+
+    function setMintAllowance(address account, uint256 amount) external {
+        require(msg.sender == signer, NotSigner());
+        _setMintAllowance(_unsetMintAllowance(account), account, amount);
+    }
+
+    function setMintAllowanceWithSig(address account, uint256 amount, Signature calldata signature) external {
+        MintAllowance storage mintAllowance = _unsetMintAllowance(account);
+
+        bytes32 hashStruct = keccak256(abi.encode(SET_MINT_ALLOWANCE_TYPEHASH, nonce, account, amount));
+        bytes32 domainSeparator = keccak256(abi.encode(EIP712_DOMAIN_TYPEHASH, block.chainid, factory));
+        bytes32 digest = keccak256(bytes.concat("\x19\x01", domainSeparator, hashStruct));
+        // forge-lint: disable-next-item(ecrecover) signature malleability cannot change the allowance or allow a second call.
+        address recovered = ecrecover(digest, signature.v, signature.r, signature.s);
+        require(recovered != address(0) && recovered == signer, InvalidSignature());
+
+        _setMintAllowance(mintAllowance, account, amount);
+    }
+
+    function _unsetMintAllowance(address account) internal view returns (MintAllowance storage mintAllowance) {
+        mintAllowance = _mintAllowances[account];
+        require(!mintAllowance.isSet, MintAllowanceAlreadySet());
+    }
+
+    function _setMintAllowance(MintAllowance storage mintAllowance, address account, uint256 amount) internal {
+        mintAllowance.remaining = amount;
+        mintAllowance.isSet = true;
+        emit SetMintAllowance(msg.sender, account, amount);
     }
 
     /// WHITELISTER FUNCTION ///
@@ -113,19 +159,16 @@ contract ReceivableToken is IReceivableToken {
     /// MINTER FUNCTIONS ///
 
     /// @dev Mints `amount` tokens to the caller, within its allowance under the report, and whitelists the caller.
-    /// @dev `reported` and `proof` must match `root` for the leaf (caller, reported).
-    function mint(uint256 amount, uint256 reported, bytes32[] memory proof) external {
-        bytes32 leaf = MerkleProofLib.leaf(msg.sender, reported);
-        require(MerkleProofLib.verify(proof, root, leaf), InvalidProof());
-        uint256 newMinted = minted[msg.sender] + amount;
-        require(newMinted <= reported, ExceedsReceivables());
-        minted[msg.sender] = newMinted;
+    function mint(uint256 amount) external {
+        MintAllowance storage mintAllowance = _mintAllowances[msg.sender];
+        require(mintAllowance.isSet && amount <= mintAllowance.remaining, ExceedsReceivables());
+        mintAllowance.remaining -= amount;
 
         if (!_isWhitelisted[msg.sender]) {
             _isWhitelisted[msg.sender] = true;
             emit Whitelist(msg.sender);
         }
-        emit Mint(msg.sender, amount, reported);
+        emit Mint(msg.sender, amount);
 
         _credit(msg.sender, amount);
         emit Transfer(address(0), msg.sender, amount);
@@ -197,6 +240,10 @@ contract ReceivableToken is IReceivableToken {
     }
 
     /// VIEW FUNCTIONS ///
+
+    function remainingMintAllowance(address account) external view returns (uint256) {
+        return _mintAllowances[account].remaining;
+    }
 
     /// @dev Midnight and this contract are always whitelisted; other accounts are whitelisted via `whitelist` or `mint`.
     function isWhitelisted(address account) public view returns (bool) {
