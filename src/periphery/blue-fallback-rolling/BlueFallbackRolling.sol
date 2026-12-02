@@ -14,6 +14,9 @@ import {SafeApproveLib} from "../libraries/SafeApproveLib.sol";
 
 /// @dev Users must authorize this contract on both Midnight and Blue before their debt can be rolled.
 /// @dev Users must make sure that the oracle and the LLTV of the Blue market are appropriate; otherwise, their position on Blue could be left close to liquidation.
+/// @dev Anyone, including a Midnight lender, can roll during the configured window.
+/// @dev Collateral sufficiency on Blue is checked only for the user's whole position in the destination market.
+/// @dev If the moved Midnight collateral is worth less than the moved debt on Blue, spare collateral already in that Blue market can back the moved debt plus the incentive, which the user owes on Blue.
 /// @dev The rolling incentive corresponds to the share of the debt repaid on Midnight that is given as incentive equivalent to added interest on Blue.
 /// @dev The rolling incentive cap at 100% is arbitrary from a technical POV.
 /// @dev The source position can move before it is rolled, notably if the borrower has outstanding sell offers, in which case the destination position debt and collateral can be difficult to predict.
