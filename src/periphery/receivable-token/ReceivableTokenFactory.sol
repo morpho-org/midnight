@@ -28,6 +28,7 @@ contract ReceivableTokenFactory is IReceivableTokenFactory {
     function createReceivableToken(
         address signer,
         address whitelister,
+        address settler,
         address asset,
         string memory name,
         string memory symbol,
@@ -42,6 +43,7 @@ contract ReceivableTokenFactory is IReceivableTokenFactory {
             abi.encode(
                 CREATE_RECEIVABLE_TOKEN_TYPEHASH,
                 whitelister,
+                settler,
                 asset,
                 keccak256(bytes(name)),
                 keccak256(bytes(symbol)),
@@ -58,12 +60,24 @@ contract ReceivableTokenFactory is IReceivableTokenFactory {
 
         bytes32 salt = keccak256(abi.encode(signer, nonce));
         address newReceivableToken = address(
-            new ReceivableToken{salt: salt}(midnight, asset, whitelister, signer, name, symbol, root, totalReported)
+            new ReceivableToken{salt: salt}(
+                midnight, asset, whitelister, settler, signer, name, symbol, root, totalReported
+            )
         );
 
         isReceivableToken[newReceivableToken] = true;
         emit CreateReceivableToken(
-            signer, asset, newReceivableToken, whitelister, name, symbol, root, totalReported, nonce, msg.sender
+            signer,
+            asset,
+            newReceivableToken,
+            whitelister,
+            settler,
+            name,
+            symbol,
+            root,
+            totalReported,
+            nonce,
+            msg.sender
         );
 
         return newReceivableToken;

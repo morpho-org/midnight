@@ -49,7 +49,7 @@ Calldata is limited to 1,000,000 bytes.
 ### `ReceivableToken`
 
 An ERC-20 claim on receipts paid to the token contract that can be used as collateral on Midnight.
-The whitelister approves the receipts and deposits them by calling `settle(assets)` once. Settlement fixes the redemption rate at the assets deposited divided by the total reported claims, including unminted claims.
+Only the immutable settler can call `settle(assets)` once, after approving the deposit. Settlement fixes the redemption rate at the assets deposited divided by the total reported claims, including unminted claims.
 The deposit cannot exceed the reported total, so the rate is at most one asset unit per token. Payouts round down. Direct transfers before or after settlement do not count.
 Direct redemptions and the repayment and liquidation callbacks revert before settlement.
 Assets with reentrant transfer hooks are not supported.
@@ -65,8 +65,8 @@ Liquidators can use the token as both receiver and callback if the seized tokens
 ### `ReceivableTokenFactory`
 
 Deploys `ReceivableToken`s with `CREATE2` from EIP-712 signed parameters and records them in `isReceivableToken`.
-Each token uses the factory's Midnight address, with `signer`, `whitelister`, and the report fixed at deployment.
-The factory verifies a `signer` signature over `(whitelister, asset, name, symbol, root, totalReported, nonce)` bound to `(chainId, factory)`, enforces sequential `nonces[signer]`, and derives the `CREATE2` salt from `(signer, nonce)`.
+Each token uses the factory's Midnight address, with `signer`, `whitelister`, `settler`, and the report fixed at deployment.
+The factory verifies a `signer` signature over `(whitelister, settler, asset, name, symbol, root, totalReported, nonce)` bound to `(chainId, factory)`, enforces sequential `nonces[signer]`, and derives the `CREATE2` salt from `(signer, nonce)`.
 The signer attests that `totalReported` is the sum of the report's allowances; the factory does not verify the sum.
 Verifiers should check `isReceivableToken(token)` before trusting `token.signer()` or `token.midnight()`.
 

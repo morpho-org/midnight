@@ -17,6 +17,7 @@ interface IReceivableToken is IERC20, ILiquidateCallback, IRepayCallback {
     error InvalidRepayment();
     error NotMidnight();
     error NotSettled();
+    error NotSettler();
     error NotWhitelisted();
     error NotWhitelister();
 
@@ -24,7 +25,7 @@ interface IReceivableToken is IERC20, ILiquidateCallback, IRepayCallback {
     /// EVENTS ///
     event Transfer(address indexed from, address indexed to, uint256 value);
     event Approval(address indexed owner, address indexed spender, uint256 value);
-    event Constructor(address indexed midnight, address indexed asset, address whitelister, address signer, string name, string symbol, uint8 decimals, bytes32 root, uint256 totalReported);
+    event Constructor(address indexed midnight, address indexed asset, address whitelister, address settler, address signer, string name, string symbol, uint8 decimals, bytes32 root, uint256 totalReported);
     event Whitelist(address indexed account);
     event Settle(address indexed caller, uint256 assets);
     event Mint(address indexed account, uint256 amount, uint256 reported);
@@ -40,6 +41,7 @@ interface IReceivableToken is IERC20, ILiquidateCallback, IRepayCallback {
     function decimals() external view returns (uint8);
     function allowance(address owner, address spender) external view returns (uint256);
     function whitelister() external view returns (address);
+    function settler() external view returns (address);
     function signer() external view returns (address);
     function isWhitelisted(address account) external view returns (bool);
     function root() external view returns (bytes32);

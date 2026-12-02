@@ -14,7 +14,7 @@ import {IReceivableToken} from "./interfaces/IReceivableToken.sol";
 /// @dev Claims on the receipts paid to this contract, meant to be used as collateral on Midnight.
 ///
 /// RECEIPTS
-/// @dev The whitelister approves the receipts and deposits them by calling `settle` once.
+/// @dev The settler approves the receipts and deposits them by calling `settle` once.
 /// Direct transfers do not count toward settlement.
 /// @dev Assets with reentrant transfer hooks are not supported.
 ///
@@ -58,14 +58,15 @@ import {IReceivableToken} from "./interfaces/IReceivableToken.sol";
 ///
 /// TRUST
 /// @dev The report fixes who may mint and how much. Holders trust `signer` (verified by the factory over all
-/// deployment parameters), `whitelister` to whitelist other holders and settle after receipts arrive, and the payers
-/// to pay the receivables.
+/// deployment parameters), `whitelister` to whitelist other holders, `settler` to settle after receipts arrive, and
+/// the payers to pay the receivables.
 /// @dev `midnight` and `signer` are only guaranteed for tokens registered in `ReceivableTokenFactory.isReceivableToken`.
 contract ReceivableToken is IReceivableToken {
     /// STORAGE ///
     address public immutable midnight;
     address public immutable asset;
     address public immutable whitelister;
+    address public immutable settler;
     address public immutable signer;
     uint8 public immutable decimals;
     bytes32 public immutable root;
@@ -88,6 +89,7 @@ contract ReceivableToken is IReceivableToken {
         address _midnight,
         address _asset,
         address _whitelister,
+        address _settler,
         address _signer,
         string memory _name,
         string memory _symbol,
@@ -97,16 +99,19 @@ contract ReceivableToken is IReceivableToken {
         midnight = _midnight;
         asset = _asset;
         whitelister = _whitelister;
+        settler = _settler;
         signer = _signer;
         decimals = IERC20(_asset).decimals();
         root = _root;
         totalReported = _totalReported;
         name = _name;
         symbol = _symbol;
-        emit Constructor(_midnight, _asset, _whitelister, _signer, _name, _symbol, decimals, _root, _totalReported);
+        emit Constructor(
+            _midnight, _asset, _whitelister, _settler, _signer, _name, _symbol, decimals, _root, _totalReported
+        );
     }
 
-    /// WHITELISTER FUNCTIONS ///
+    /// WHITELISTER FUNCTION ///
 
     /// @dev Whitelists `account` permanently. Emits `Whitelist` even if the account is already whitelisted.
     function whitelist(address account) external {
@@ -115,9 +120,11 @@ contract ReceivableToken is IReceivableToken {
         emit Whitelist(account);
     }
 
-    /// @dev Pulls `assets` from the whitelister and fixes the redemption rate.
+    /// SETTLER FUNCTION ///
+
+    /// @dev Pulls `assets` from the settler and fixes the redemption rate.
     function settle(uint256 assets) external {
-        require(msg.sender == whitelister, NotWhitelister());
+        require(msg.sender == settler, NotSettler());
         require(!settled, AlreadySettled());
         require(assets <= totalReported, ExceedsReceivables());
         settledAssets = assets;
