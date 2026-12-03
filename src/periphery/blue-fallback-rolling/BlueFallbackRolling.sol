@@ -71,7 +71,6 @@ contract BlueFallbackRolling is IBlueFallbackRolling {
     }
 
     /// @dev A roll cannot be performed from inside a take's callback on the position if the user is the seller, which prevents manipulating the collateral amount that is moved.
-    /// @dev The take does not lock the buyer, whose debt decrease is already final when the callback runs.
     function roll(
         Market memory midnightMarket,
         MarketParams memory blueMarketParams,
