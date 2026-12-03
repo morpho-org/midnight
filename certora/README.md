@@ -67,7 +67,6 @@ How offers are consumed when taken.
   Only `setConsumed` and `take` modify it, and each touches only the targeted `(user, group)` pair.
   It never decreases, and a successful take leaves it at or below the offer's applicable cap, unchanged if already at that cap.
   In units mode, the increase equals the units taken, so a take of a fully consumed offer can succeed only with zero units.
-  A fully consumed assets-mode offer can still be taken for nonzero units if the asset amount added to `consumed` is zero.
 - [`EmptyOffer.spec`](specs/EmptyOffer.spec) checks that taking an empty offer always reverts (so the offer tree can be padded with empty offers).
 - [`Ratification.spec`](specs/Ratification.spec) checks that every successful take requires the maker to have authorized the ratifier, asks that ratifier to ratify the offer for the taker and gets `CALLBACK_SUCCESS` back, and has a maker distinct from the taker.
 - [`SplitPreservesAccounting.spec`](specs/SplitPreservesAccounting.spec) checks that taking `A` units at once leaves the same credit, debt, total units, loss factors, accrual timestamps and continuous fee credit as taking `B` then `C`, with `A = B + C`.
