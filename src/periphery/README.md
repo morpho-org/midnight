@@ -24,7 +24,7 @@ The factory records callbacks in `callbackOf` and `isBlueBuyCallback`.
 ### `BlueFallbackRolling`
 
 Permissionlessly refinances a borrower's Midnight debt into a user-selected Morpho Blue market once the Midnight market reaches the configured start timestamp.
-It supplies the activated collateral to Blue before, through a callback, borrowing against it on Blue to reward the caller, repay the debt and withdraw the collateral on Midnight.
+It supplies the activated collateral to Blue before, through a callback, borrowing against the user's entire position on that Blue market to reward the caller, repay the debt and withdraw the collateral on Midnight.
 
 Users and accounts they authorize on Midnight may enable multiple fallback configurations per Midnight market. 
 Users must authorize the contract on both Midnight and Blue. 

@@ -71,7 +71,7 @@ contract BlueBuyCallback is IBlueBuyCallback {
         emit Skim(msg.sender, token, balance);
     }
 
-    /// @dev Reverts if the owner position on the requested market is too small or if the liquidity on that market is too small.
+    /// @dev Reverts if the callback's own position on the requested Blue market is too small or if the liquidity on that market is too small.
     function onBuy(
         bytes32,
         Market memory market,
