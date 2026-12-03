@@ -28,12 +28,19 @@ Global invariants on positions, markets and accounting.
 - [`MarketNotReadBeforeCreated.spec`](specs/MarketNotReadBeforeCreated.spec) checks that no code path reads a non-empty market or position field before the market is created (its `tickSpacing` is still zero).
 - [`NetCredit.spec`](specs/NetCredit.spec) checks the net credit of a position, its up-to-date credit minus its pending continuous fee.
   Only `withdraw`, `take` and `liquidate` can change it, `withdraw` can only decrease it and leaves other positions untouched, and a `take` moves only the buyer's and the seller's.
+  When the buyer-side callback is nonzero, a net credit increase in `take` implies that `take` called `onBuy` on that callback, passing the credited user as `buyer`.
+  The callback is any contract the buyer chose, not necessarily the buyer itself.
+  When the buyer-side callback is zero, `take` skips `onBuy`, so a net credit increase need not come with an `onBuy` call.
   `liquidate` can only decrease it, and leaves every position untouched as long as it realizes no bad debt on that position's market.
   It also checks that the pending fee is zero once a position has been accrued at or after maturity.
 - [`PostMaturityDebt.spec`](specs/PostMaturityDebt.spec) checks that a position's debt can never increase after its market's maturity.
 - [`PostMaturityWithdrawable.spec`](specs/PostMaturityWithdrawable.spec) checks that it's not possible to manipulate a market's withdrawable liquidity post maturity: only `withdraw` and `claimContinuousFee` can decrease it, a withdrawal is bounded by the withdrawer's own credit, and `totalUnits` can only shrink once matured.
 - [`Reentrancy.spec`](specs/Reentrancy.spec) checks that within a single entry point, external (non-view) calls only happen before the first storage access (read or write) or after the last storage write, so that no external call observes an intermediate state and no write relies on a storage value that the call may have changed.
 - [`ReentrancyView.spec`](specs/ReentrancyView.spec) checks that within a single entry point, external view calls only happen before the first storage write or after the last one, so that no view call observes an intermediate state; reads around them are harmless since a view call cannot change the state.
+- [`ExternalCalls.spec`](specs/ExternalCalls.spec) lists the message calls of every entry point: how many `CALL`s are made to each address, and which addresses are `STATICCALL`ed.
+  For example `withdraw` only calls the loan token, once, and `take` calls the loan token twice and the buyer and seller callbacks if they are set, and only view calls the ratifier, the enter gate and the market's oracles.
+  `multicall` only `DELEGATECALL`s Midnight itself, every other entry point makes no other message call, and Midnight never sends ETH nor uses `CALLCODE`.
+  Contract creations (the `CREATE2` storing a new market's parameters) are not message calls and are not tracked.
 - [`SumOfCreditsAxiomatic.spec`](specs/SumOfCreditsAxiomatic.spec) checks that the sum of all lender's credit values (rescaled according to the math in UpdatePosition to the current loss factor) plus the continuous fee are backed by totalUnits (which is the sum of all recorded debts plus the withdrawable amount).
 
 ## Positions health and liquidation
@@ -60,7 +67,7 @@ How offers are consumed when taken.
   Only `setConsumed` and `take` modify it, and each touches only the targeted `(user, group)` pair.
   It never decreases, a take's delta matches the units taken and stays within the offer's max, and once at the max it stops moving: a fully-consumed offer then admits only no-op takes.
 - [`EmptyOffer.spec`](specs/EmptyOffer.spec) checks that taking an empty offer always reverts (so the offer tree can be padded with empty offers).
-- [`Ratification.spec`](specs/Ratification.spec) checks that every successful take requires the maker to have authorized the ratifier.
+- [`Ratification.spec`](specs/Ratification.spec) checks that every successful take requires the maker to have authorized the ratifier, asks that ratifier to ratify the offer for the taker and gets `CALLBACK_SUCCESS` back, and has a maker distinct from the taker.
 - [`SplitPreservesAccounting.spec`](specs/SplitPreservesAccounting.spec) checks that taking `A` units at once leaves the same credit, debt, total units, loss factors, accrual timestamps and continuous fee credit as taking `B` then `C`, with `A = B + C`.
 - [`SplitDoesNotPunishMakerOrFavorTaker.spec`](specs/SplitDoesNotPunishMakerOrFavorTaker.spec) checks the asset side of that split: splitting a take never makes the maker pay more or receive less, nor the taker pay less or receive more, up to one wei of rounding.
 
@@ -116,6 +123,7 @@ The collateral bitmap is an optimization: no functional changes compared to the 
 Round-trip properties ensuring that helper computations can reach any target amount.
 
 - [`TakeAmountsLibInvertibility.spec`](specs/TakeAmountsLibInvertibility.spec) checks that `TakeAmountsLib.buyerAssetsToUnits` and `sellerAssetsToUnits` are exact inverses of `take`: feeding the returned units back into `take` produces exactly the target buyer (resp. seller) assets.
+  Both rules run in [`TakeAmountsLibInvertibility.conf`](confs/TakeAmountsLibInvertibility.conf): the main proofs use 100 Z3 seeds with a 90-second per-seed timeout and no splitting, while their built-in vacuity sanity checks use separate solver settings with a broader portfolio and splitting to depth 10.
 
 ## Tick math
 
