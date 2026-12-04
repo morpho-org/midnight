@@ -32,7 +32,7 @@ import {IMidnight, Market, Offer, CollateralParams, MarketState, Position} from 
 ///
 /// SETTLEMENT FEES
 /// @dev A default settlement fee (per loan token) is set on new markets. Then, the fee setter can override it.
-/// @dev The settlement fee is a piecewise linear function on the TTM (time to maturity). It is computed with linear approximation between breakpoints.
+/// @dev The settlement fee is a piecewise linear function on the TTM (time to maturity). It is computed with linear interpolation between breakpoints.
 /// @dev Settlement fee breakpoint indices: 0=0d, 1=1d, 2=7d, 3=30d, 4=90d, 5=180d, 6=360d.
 /// @dev For TTM > 360d, the settlement fee is the fee at the 360d breakpoint.
 /// @dev Post-maturity, the settlement fee is the fee at the 0d breakpoint.
