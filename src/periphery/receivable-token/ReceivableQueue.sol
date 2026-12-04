@@ -21,9 +21,9 @@ contract ReceivableQueue is IReceivableQueue {
     address public immutable midnight;
     address public immutable asset;
     address public immutable signer;
-    address public immutable whitelister;
     address public owner;
     address public acquirer;
+    address public whitelister;
     string public name;
     string public symbol;
     mapping(address account => bool) public isWhitelisted;
@@ -67,6 +67,13 @@ contract ReceivableQueue is IReceivableQueue {
         require(msg.sender == owner, NotOwner());
         acquirer = newAcquirer;
         emit SetAcquirer(newAcquirer, msg.sender);
+    }
+
+    /// @dev Changes who can add whitelist entries without affecting existing entries.
+    function setWhitelister(address newWhitelister) external {
+        require(msg.sender == owner, NotOwner());
+        whitelister = newWhitelister;
+        emit SetWhitelister(newWhitelister, msg.sender);
     }
 
     /// @dev Permanently whitelists `account` on every token from this queue. Emits `Whitelist` on repeat calls.

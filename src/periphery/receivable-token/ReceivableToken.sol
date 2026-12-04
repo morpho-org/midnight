@@ -58,9 +58,10 @@ import {IReceivableToken} from "./interfaces/IReceivableToken.sol";
 /// @dev A partial repayment reverts if withdrawing the redeemed collateral leaves the position unhealthy.
 ///
 /// TRUST
-/// @dev Holders trust the queue's owner to designate the acquirer, the signer to report settlements, the whitelister
-/// to whitelist other holders, and the payer to pay settlements. First check `isReceivableToken(token)` on the
-/// expected factory, then verify that `IReceivableQueue(token.queue()).signer()` is the expected signer.
+/// @dev Holders trust the queue's owner to designate the acquirer and whitelister, the signer to report settlements,
+/// the whitelister to whitelist other holders, and the payer to pay settlements. First check
+/// `isReceivableToken(token)` on the expected factory, then verify that `IReceivableQueue(token.queue()).signer()`
+/// is the expected signer.
 contract ReceivableToken is IReceivableToken {
     /// STORAGE ///
     address public immutable queue;

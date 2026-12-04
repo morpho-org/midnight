@@ -114,6 +114,31 @@ contract ReceivableQueueTest is Test {
         assertEq(queue.acquirer(), stranger);
     }
 
+    function testSetWhitelister() public {
+        assertEq(queue.whitelister(), whitelister);
+        vm.prank(whitelister);
+        queue.whitelist(acquirer);
+
+        vm.prank(whitelister);
+        vm.expectRevert(IReceivableQueue.NotOwner.selector);
+        queue.setWhitelister(stranger);
+
+        vm.expectEmit(address(queue));
+        emit IReceivableQueue.SetWhitelister(stranger, owner);
+        vm.prank(owner);
+        queue.setWhitelister(stranger);
+        assertEq(queue.whitelister(), stranger);
+        assertTrue(queue.isWhitelisted(acquirer));
+
+        vm.prank(whitelister);
+        vm.expectRevert(IReceivableQueue.NotWhitelister.selector);
+        queue.whitelist(payer);
+
+        vm.prank(stranger);
+        queue.whitelist(payer);
+        assertTrue(queue.isWhitelisted(payer));
+    }
+
     function testRegisterTokenOnlyQueue() public {
         address predicted = predictReceivableTokenAddress(address(queue), 0);
         assertFalse(factory.isReceivableToken(predicted));
