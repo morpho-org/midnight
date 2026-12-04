@@ -27,6 +27,7 @@ contract ReceivableTokenTest is BaseTest {
     uint256 internal constant OTHER_BORROW_POWER = 500e18;
     uint256 internal constant TICK = MAX_TICK - 400; // price < 1, multiple of the default tick spacing.
 
+    address internal owner = makeAddr("owner");
     address internal payer = makeAddr("payer");
     address internal stranger = makeAddr("stranger");
     address internal signer;
@@ -51,10 +52,11 @@ contract ReceivableTokenTest is BaseTest {
         // Midnight's test tokens do not expose decimals.
         vm.mockCall(address(loanToken), abi.encodeWithSelector(IERC20.decimals.selector), abi.encode(uint8(18)));
         factory = IReceivableQueueFactory(deployCode("ReceivableQueueFactory.sol", abi.encode(address(midnight))));
-        queue =
-            IReceivableQueue(factory.createQueue(acquirer, address(loanToken), signer, acquirer, "Receivable A", "rA"));
+        queue = IReceivableQueue(
+            factory.createQueue(owner, acquirer, address(loanToken), signer, acquirer, "Receivable A", "rA")
+        );
         IReceivableQueue otherQueue = IReceivableQueue(
-            factory.createQueue(otherAcquirer, address(loanToken), signer, otherAcquirer, "Receivable B", "rB")
+            factory.createQueue(owner, otherAcquirer, address(loanToken), signer, otherAcquirer, "Receivable B", "rB")
         );
         token = IReceivableToken(_push(queue, 1_000e18));
         otherToken = IReceivableToken(_push(otherQueue, 500e18));
@@ -166,7 +168,7 @@ contract ReceivableTokenTest is BaseTest {
         assertEq(token.name(), "Receivable A #0", "name");
         assertEq(token.symbol(), "rA #0", "symbol");
         assertTrue(address(token) != address(otherToken), "distinct");
-        assertEq(token.acquirer(), acquirer, "acquirer");
+        assertEq(IReceivableQueue(token.queue()).acquirer(), acquirer, "queue acquirer");
         assertEq(token.whitelister(), acquirer, "whitelister");
         assertEq(IReceivableQueue(token.queue()).signer(), signer, "queue signer");
         assertFalse(token.isWhitelisted(acquirer), "acquirer whitelisted on first mint");
@@ -192,7 +194,7 @@ contract ReceivableTokenTest is BaseTest {
         vm.mockCall(address(loanToken), abi.encodeWithSelector(IERC20.decimals.selector), abi.encode(uint8(6)));
         address predicted = predictReceivableTokenAddress(address(queue), 1);
         vm.expectEmit(predicted);
-        emit IReceivableToken.Constructor(address(queue), address(midnight), address(loanToken), acquirer, acquirer, 6);
+        emit IReceivableToken.Constructor(address(queue), address(midnight), address(loanToken), acquirer, 6);
         vm.expectEmit(predicted);
         emit IReceivableToken.Initialize(BORROW_POWER, 1, "Receivable A #1", "rA #1");
         IReceivableToken created = IReceivableToken(_push(queue, 1_000e18));
@@ -231,6 +233,27 @@ contract ReceivableTokenTest is BaseTest {
         _mint(400e18);
         vm.expectRevert(IReceivableToken.ExceedsReceivables.selector);
         _mint(1);
+    }
+
+    function testAcquirerChangeAppliesToExistingToken() public {
+        _mint(1);
+        vm.prank(owner);
+        queue.setAcquirer(stranger);
+
+        vm.expectRevert(IReceivableToken.NotAcquirer.selector);
+        _mint(1);
+        assertEq(token.balanceOf(acquirer), 1);
+        assertTrue(token.isWhitelisted(acquirer));
+        assertFalse(token.isWhitelisted(stranger));
+
+        vm.prank(stranger);
+        vm.expectRevert(IReceivableToken.ExceedsReceivables.selector);
+        token.mint(BORROW_POWER);
+
+        vm.prank(stranger);
+        token.mint(BORROW_POWER - 1);
+        assertEq(token.balanceOf(stranger), BORROW_POWER - 1);
+        assertTrue(token.isWhitelisted(stranger));
     }
 
     function testRedeemingDoesNotRestoreMintingCapacity() public {

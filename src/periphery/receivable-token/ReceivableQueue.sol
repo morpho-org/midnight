@@ -20,9 +20,10 @@ contract ReceivableQueue is IReceivableQueue {
     address public immutable factory;
     address public immutable midnight;
     address public immutable asset;
-    address public immutable acquirer;
     address public immutable signer;
     address public immutable whitelister;
+    address public owner;
+    address public acquirer;
     string public name;
     string public symbol;
 
@@ -35,6 +36,7 @@ contract ReceivableQueue is IReceivableQueue {
 
     constructor(
         address _midnight,
+        address _owner,
         address _acquirer,
         address _asset,
         address _signer,
@@ -44,12 +46,26 @@ contract ReceivableQueue is IReceivableQueue {
     ) {
         factory = msg.sender;
         midnight = _midnight;
+        owner = _owner;
         acquirer = _acquirer;
         asset = _asset;
         signer = _signer;
         whitelister = _whitelister;
         name = _name;
         symbol = _symbol;
+    }
+
+    function setOwner(address newOwner) external {
+        require(msg.sender == owner, NotOwner());
+        owner = newOwner;
+        emit SetOwner(newOwner, msg.sender);
+    }
+
+    /// @dev Changes who can mint the remaining capacity of this queue's tokens.
+    function setAcquirer(address newAcquirer) external {
+        require(msg.sender == owner, NotOwner());
+        acquirer = newAcquirer;
+        emit SetAcquirer(newAcquirer, msg.sender);
     }
 
     /// @dev Anyone can relay a signed report. Negative amounts reduce the capacity of future tokens, not existing ones.

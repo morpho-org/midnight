@@ -53,7 +53,8 @@ Verifiers should check `isReceivableToken(token)` on the expected factory and th
 
 ### `ReceivableQueue`
 
-Receives an acquirer's payments at a single address. Anyone can relay queue-bound signed settlement reports in nonce order.
+Receives payments at a fixed address. The owner is set at creation and can transfer ownership or change the acquirer without changing where payments are sent.
+Anyone can relay queue-bound signed settlement reports in nonce order.
 Negative amounts carry forward as a deficit; any remaining positive amount becomes the borrow power of a new token.
 The queue deploys and initializes the token with its borrow power and nonce in the same transaction, then registers it with the factory.
 The token address can be computed offchain before deployment using CREATE2 with the queue as deployer, the nonce as salt, and the hash of the token creation bytecode used by that queue.
@@ -62,7 +63,8 @@ Anyone can route the queue's balance to tokens oldest first. Excess payments sta
 ### `ReceivableToken`
 
 An ERC-20 claim on a settlement that can be used as Midnight collateral.
-Only the acquirer can mint, up to the token's fixed borrow power. The acquirer can use `mintAndRedeem` to collect funds it did not borrow against.
+Only the queue's current acquirer can mint, up to the token's remaining borrow power, including on tokens created before an acquirer change.
+The acquirer can use `mintAndRedeem` to collect funds they did not borrow against. Changing the acquirer does not move existing balances or remove whitelisting.
 Only whitelisted accounts can receive nonzero transfers. Tokens redeem one for one, first come, first served while funded.
 On markets whose loan token is the asset, the token can redeem collateral during repayment or liquidation.
 
