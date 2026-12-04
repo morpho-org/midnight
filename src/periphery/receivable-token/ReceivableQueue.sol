@@ -123,12 +123,6 @@ contract ReceivableQueue is IReceivableQueue {
         return tokens[index];
     }
 
-    function computeTokenAddress(uint256 nonce) external view returns (address) {
-        bytes32 initCodeHash = keccak256(type(ReceivableToken).creationCode);
-        return
-            address(uint160(uint256(keccak256(abi.encodePacked(hex"ff", address(this), bytes32(nonce), initCodeHash)))));
-    }
-
     /// @dev Constructor parameters that do not affect the token's deterministic address.
     function pendingToken() external view returns (uint256, uint256) {
         return (pendingBorrowPower, pendingNonce);

@@ -54,7 +54,8 @@ Verifiers should check `isReceivableToken(token)` on the expected factory and th
 ### `ReceivableQueue`
 
 Receives an acquirer's payments at a single address. Anyone can relay queue-bound signed settlement reports in nonce order.
-Negative amounts carry forward as a deficit; any remaining positive amount becomes the borrow power of a new token, whose address can be computed before deployment.
+Negative amounts carry forward as a deficit; any remaining positive amount becomes the borrow power of a new token.
+Its address can be computed offchain before deployment using CREATE2 with the queue as deployer, the nonce as salt, and the hash of the token creation bytecode used by that queue.
 Anyone can route the queue's balance to tokens oldest first. Excess payments stay in the queue for future settlements.
 
 ### `ReceivableToken`

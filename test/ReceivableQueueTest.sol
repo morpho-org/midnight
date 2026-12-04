@@ -4,6 +4,7 @@ pragma solidity ^0.8.0;
 
 import {Test} from "../lib/forge-std/src/Test.sol";
 import {ERC20} from "./erc20s/ERC20.sol";
+import {predictReceivableTokenAddress} from "./helpers/PredictReceivableTokenAddress.sol";
 import {IERC20} from "../src/periphery/receivable-token/interfaces/IERC20.sol";
 import {IReceivableQueue, Signature} from "../src/periphery/receivable-token/interfaces/IReceivableQueue.sol";
 import {IReceivableQueueFactory} from "../src/periphery/receivable-token/interfaces/IReceivableQueueFactory.sol";
@@ -76,7 +77,7 @@ contract ReceivableQueueTest is Test {
     }
 
     function testRegisterTokenOnlyQueue() public {
-        address predicted = queue.computeTokenAddress(0);
+        address predicted = predictReceivableTokenAddress(address(queue), 0);
         assertFalse(factory.isReceivableToken(predicted));
         vm.prank(stranger);
         vm.expectRevert(IReceivableQueueFactory.NotQueue.selector);
@@ -88,7 +89,7 @@ contract ReceivableQueueTest is Test {
     }
 
     function testPushSettlementByStranger() public {
-        address predicted = queue.computeTokenAddress(0);
+        address predicted = predictReceivableTokenAddress(address(queue), 0);
         Signature memory sig = _signature(0, 100);
         assertEq(predicted.code.length, 0);
 
@@ -251,7 +252,7 @@ contract ReceivableQueueTest is Test {
             address token = _push(amounts[i]);
             if (token != address(0)) {
                 uint256 capacity = queue.borrowPower(token);
-                assertEq(token, queue.computeTokenAddress(i));
+                assertEq(token, predictReceivableTokenAddress(address(queue), i));
                 vm.prank(acquirer);
                 IReceivableToken(token).mint(uint256(payments[i]) % (capacity + 1));
             }

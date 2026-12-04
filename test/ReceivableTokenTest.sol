@@ -8,6 +8,7 @@ import {MAX_TICK, TickLib} from "../src/libraries/TickLib.sol";
 import {UtilsLib} from "../src/libraries/UtilsLib.sol";
 import {SafeTransferLib} from "../src/libraries/SafeTransferLib.sol";
 import {BaseTest, LLTV, LIQUIDATION_CURSOR} from "./BaseTest.sol";
+import {predictReceivableTokenAddress} from "./helpers/PredictReceivableTokenAddress.sol";
 import {IERC20} from "../src/periphery/receivable-token/interfaces/IERC20.sol";
 import {IReceivableQueueFactory} from "../src/periphery/receivable-token/interfaces/IReceivableQueueFactory.sol";
 import {
@@ -183,7 +184,7 @@ contract ReceivableTokenTest is BaseTest {
 
     function testDecimalsMirrorAsset() public {
         vm.mockCall(address(loanToken), abi.encodeWithSelector(IERC20.decimals.selector), abi.encode(uint8(6)));
-        vm.expectEmit(queue.computeTokenAddress(1));
+        vm.expectEmit(predictReceivableTokenAddress(address(queue), 1));
         emit IReceivableToken.Constructor(
             address(queue),
             address(midnight),
@@ -208,7 +209,7 @@ contract ReceivableTokenTest is BaseTest {
 
     function testTouchMarketBeforeTokenDeployment() public {
         Market memory market = _market();
-        address predicted = queue.computeTokenAddress(1);
+        address predicted = predictReceivableTokenAddress(address(queue), 1);
         assertEq(predicted.code.length, 0, "not deployed");
         market.collateralParams[0].token = predicted;
         assertEq(midnight.touchMarket(market), toId(market), "market id");
