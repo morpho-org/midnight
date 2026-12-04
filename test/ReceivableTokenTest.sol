@@ -167,7 +167,7 @@ contract ReceivableTokenTest is BaseTest {
         assertTrue(address(token) != address(otherToken), "distinct");
         assertEq(token.acquirer(), acquirer, "acquirer");
         assertEq(token.whitelister(), acquirer, "whitelister");
-        assertEq(token.signer(), signer, "signer");
+        assertEq(IReceivableQueue(token.queue()).signer(), signer, "queue signer");
         assertFalse(token.isWhitelisted(acquirer), "acquirer whitelisted on first mint");
         assertTrue(token.isWhitelisted(lender), "lender whitelisted by whitelister");
         assertFalse(otherToken.isWhitelisted(acquirer), "whitelist is per token");
@@ -190,7 +190,6 @@ contract ReceivableTokenTest is BaseTest {
             address(loanToken),
             acquirer,
             acquirer,
-            signer,
             "Receivable A #1",
             "rA #1",
             6,

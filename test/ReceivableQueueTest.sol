@@ -102,7 +102,6 @@ contract ReceivableQueueTest is Test {
         assertEq(queue.tokenAt(0), created);
         assertEq(queue.borrowPower(created), 100);
         assertEq(queue.paid(created), 0);
-        assertEq(queue.outstanding(), 100);
         (uint256 pendingBorrowPower, uint256 pendingNonce) = queue.pendingToken();
         assertEq(pendingBorrowPower, 0);
         assertEq(pendingNonce, 0);
@@ -168,7 +167,6 @@ contract ReceivableQueueTest is Test {
         assertEq(queue.deficit(), 0);
         assertEq(queue.length(), 0);
         assertEq(queue.nextNonce(), 4);
-        assertEq(queue.outstanding(), 0);
     }
 
     function testPushSettlementRejectsMinimumAmount() public {
@@ -182,13 +180,10 @@ contract ReceivableQueueTest is Test {
     function testSettlementDeficitAndFifoWorkedExample() public {
         address first = _push(100);
         assertEq(queue.borrowPower(first), 100);
-        assertEq(queue.outstanding(), 100);
         address second = _push(150);
         assertEq(queue.borrowPower(second), 150);
-        assertEq(queue.outstanding(), 250);
         assertEq(_push(-50), address(0));
         assertEq(queue.deficit(), 50);
-        assertEq(queue.outstanding(), 250);
 
         _pay(200);
         vm.expectCall(address(asset), abi.encodeCall(IERC20.balanceOf, (address(queue))), 2);
@@ -203,11 +198,9 @@ contract ReceivableQueueTest is Test {
         assertEq(queue.head(), 1);
         assertEq(queue.paid(first), 100);
         assertEq(queue.paid(second), 100);
-        assertEq(queue.outstanding(), 50);
 
         address third = _push(100);
         assertEq(queue.borrowPower(third), 50);
-        assertEq(queue.outstanding(), 100);
         assertEq(queue.deficit(), 0);
         assertEq(queue.tokenAt(2), third);
         assertEq(IReceivableToken(third).nonce(), 3);
@@ -217,7 +210,6 @@ contract ReceivableQueueTest is Test {
         assertEq(queue.head(), 3);
         assertEq(queue.paid(second), 150);
         assertEq(queue.paid(third), 50);
-        assertEq(queue.outstanding(), 0);
         assertEq(asset.balanceOf(first), 100);
         assertEq(asset.balanceOf(second), 150);
         assertEq(asset.balanceOf(third), 50);
@@ -243,7 +235,6 @@ contract ReceivableQueueTest is Test {
         assertEq(queue.distribute(10), 150, "retained credit");
         assertEq(queue.paid(third), 150);
         assertEq(queue.head(), 2);
-        assertEq(queue.outstanding(), 50);
         assertEq(queue.distribute(10), 0, "no assets");
         assertEq(asset.balanceOf(address(queue)), 0);
     }
@@ -291,7 +282,6 @@ contract ReceivableQueueTest is Test {
         }
         // forge-lint: disable-next-line(unsafe-typecast)
         assertEq(int256(totalBorrowPower) - int256(queue.deficit()), signedTotal);
-        assertEq(queue.outstanding(), totalBorrowPower - totalPaid);
         assertEq(assetsReceived, totalPaid + asset.balanceOf(address(queue)));
     }
 }

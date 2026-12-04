@@ -32,7 +32,6 @@ contract ReceivableQueue is IReceivableQueue {
     uint256 public head;
     mapping(address token => uint256) public borrowPower;
     mapping(address token => uint256) public paid;
-    uint256 public outstanding;
 
     uint256 internal transient pendingBorrowPower;
     uint256 internal transient pendingNonce;
@@ -86,7 +85,6 @@ contract ReceivableQueue is IReceivableQueue {
                 token = _createToken(nonce, capacity);
                 tokens.push(token);
                 borrowPower[token] = capacity;
-                outstanding += capacity;
             }
         }
 
@@ -105,7 +103,6 @@ contract ReceivableQueue is IReceivableQueue {
             uint256 amount = UtilsLib.min(remaining, balance);
             balance -= amount;
             paid[token] += amount;
-            outstanding -= amount;
             distributed += amount;
             emit Distribute(token, amount, msg.sender);
 

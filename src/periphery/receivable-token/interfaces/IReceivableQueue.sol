@@ -36,7 +36,6 @@ interface IReceivableQueue {
     function head() external view returns (uint256);
     function borrowPower(address token) external view returns (uint256);
     function paid(address token) external view returns (uint256);
-    function outstanding() external view returns (uint256);
     function deficit() external view returns (uint256);
     function nextNonce() external view returns (uint256);
     function computeTokenAddress(uint256 nonce) external view returns (address);

@@ -58,9 +58,9 @@ import {IReceivableToken} from "./interfaces/IReceivableToken.sol";
 /// @dev A partial repayment reverts if withdrawing the redeemed collateral leaves the position unhealthy.
 ///
 /// TRUST
-/// @dev Holders trust the signer to report settlements, the whitelister to whitelist other holders, and the payer
-/// to pay the settlements. Verify `ReceivableQueueFactory.isReceivableToken(token)` on the expected factory and
-/// that `IReceivableQueue(token.queue()).signer()` is the expected signer.
+/// @dev Holders trust the queue's signer to report settlements, the whitelister to whitelist other holders, and the
+/// payer to pay the settlements. First check `isReceivableToken(token)` on the expected factory, then verify that
+/// `IReceivableQueue(token.queue()).signer()` is the expected signer.
 contract ReceivableToken is IReceivableToken {
     /// STORAGE ///
     address public immutable queue;
@@ -68,7 +68,6 @@ contract ReceivableToken is IReceivableToken {
     address public immutable asset;
     address public immutable acquirer;
     address public immutable whitelister;
-    address public immutable signer;
     uint256 public immutable borrowPower;
     uint256 public immutable nonce;
     uint8 public immutable decimals;
@@ -91,15 +90,12 @@ contract ReceivableToken is IReceivableToken {
         asset = deployer.asset();
         acquirer = deployer.acquirer();
         whitelister = deployer.whitelister();
-        signer = deployer.signer();
         (borrowPower, nonce) = deployer.pendingToken();
         decimals = IERC20(asset).decimals();
         string memory suffix = string.concat(" #", _toString(nonce));
         name = string.concat(deployer.name(), suffix);
         symbol = string.concat(deployer.symbol(), suffix);
-        emit Constructor(
-            queue, midnight, asset, acquirer, whitelister, signer, name, symbol, decimals, borrowPower, nonce
-        );
+        emit Constructor(queue, midnight, asset, acquirer, whitelister, name, symbol, decimals, borrowPower, nonce);
     }
 
     /// WHITELISTER FUNCTION ///
