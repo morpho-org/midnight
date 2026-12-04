@@ -25,6 +25,7 @@ contract BlueSwapAndTake is IBuyerAssetsBound {
     error InvalidOffer();
     error InvalidSwap();
     error InsufficientOutput();
+    error BuyerAssetsMismatch(uint256 expected, uint256 actual);
 
     IMidnight public immutable MIDNIGHT;
     IMorpho public immutable BLUE;
@@ -80,7 +81,10 @@ contract BlueSwapAndTake is IBuyerAssetsBound {
             }
         }
 
-        return MIDNIGHT.take(offer, ratifierData, units, msg.sender, receiver, sellerCallback, sellerCallbackData);
+        (uint256 actualBuyerAssets, uint256 sellerAssets) =
+            MIDNIGHT.take(offer, ratifierData, units, msg.sender, receiver, sellerCallback, sellerCallbackData);
+        require(actualBuyerAssets == buyerAssets, BuyerAssetsMismatch(buyerAssets, actualBuyerAssets));
+        return (actualBuyerAssets, sellerAssets);
     }
 
     /// @dev Returns a conservative Blue funding bound in Midnight loan-token units. Pass the offer maker and its signed callbackData.

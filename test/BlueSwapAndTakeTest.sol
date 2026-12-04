@@ -102,6 +102,38 @@ contract BlueSwapAndTakeTest is BaseTest {
         assertEq(usdt.balanceOf(lender), 100e6);
     }
 
+    function testBuyerAssetsMatchWithSettlementFeeAndRounding() public {
+        uint256 units = 100e6 + 1;
+        collateralize(offer.market, borrower, units);
+        midnight.setMarketSettlementFee(toId(offer.market), 1, 1e12);
+
+        vm.prank(borrower);
+        (uint256 buyerAssets, uint256 sellerAssets) =
+            swapAndTake.fill(offer, proof, units, swapper, route, borrower, address(0), hex"");
+
+        assertEq(buyerAssets, 50e6);
+        assertEq(sellerAssets, 49_999_900);
+        assertEq(midnight.claimableSettlementFee(address(usdt)), buyerAssets - sellerAssets);
+        assertEq(usdt.balanceOf(lender), 0);
+    }
+
+    function testBuyerAssetsMismatchRevertsFunding() public {
+        vm.mockCall(
+            address(midnight),
+            abi.encodeCall(IMidnight.take, (offer, proof, 100e6, borrower, borrower, address(0), hex"")),
+            abi.encode(uint256(50e6 + 1), uint256(50e6))
+        );
+
+        vm.expectRevert(abi.encodeWithSelector(BlueSwapAndTake.BuyerAssetsMismatch.selector, 50e6, 50e6 + 1));
+        vm.prank(borrower);
+        swapAndTake.fill(offer, proof, 100e6, swapper, route, borrower, address(0), hex"");
+
+        assertEq(usdc.balanceOf(address(blue)), 100e6);
+        assertEq(usdc.balanceOf(address(exchange)), 0);
+        assertEq(usdt.balanceOf(address(exchange)), 100e6);
+        assertEq(usdt.balanceOf(lender), 0);
+    }
+
     function testForwardsSellerCallbackAndReceiver() public {
         address sellerCallback = makeAddr("sellerCallback");
         bytes32 id = toId(offer.market);
