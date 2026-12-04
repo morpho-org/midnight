@@ -26,6 +26,7 @@ contract ReceivableQueue is IReceivableQueue {
     address public acquirer;
     string public name;
     string public symbol;
+    mapping(address account => bool) public isWhitelisted;
 
     uint256 public nextNonce;
     uint256 public deficit;
@@ -66,6 +67,13 @@ contract ReceivableQueue is IReceivableQueue {
         require(msg.sender == owner, NotOwner());
         acquirer = newAcquirer;
         emit SetAcquirer(newAcquirer, msg.sender);
+    }
+
+    /// @dev Permanently whitelists `account` on every token from this queue. Emits `Whitelist` on repeat calls.
+    function whitelist(address account) external {
+        require(msg.sender == whitelister, NotWhitelister());
+        isWhitelisted[account] = true;
+        emit Whitelist(account, msg.sender);
     }
 
     /// @dev Anyone can relay a signed report. Negative amounts reduce the capacity of future tokens, not existing ones.

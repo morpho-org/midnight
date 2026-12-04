@@ -61,7 +61,7 @@ contract ReceivableTokenTest is BaseTest {
         token = IReceivableToken(_push(queue, 1_000e18));
         otherToken = IReceivableToken(_push(otherQueue, 500e18));
         vm.prank(acquirer);
-        token.whitelist(lender);
+        queue.whitelist(lender);
 
         deal(address(loanToken), lender, 10 * BORROW_POWER);
         deal(address(loanToken), payer, 10 * BORROW_POWER);
@@ -123,7 +123,7 @@ contract ReceivableTokenTest is BaseTest {
 
     function _whitelistLiquidator() internal {
         vm.prank(acquirer);
-        token.whitelist(liquidator);
+        queue.whitelist(liquidator);
     }
 
     function _pay(uint256 amount) internal {
@@ -169,11 +169,11 @@ contract ReceivableTokenTest is BaseTest {
         assertEq(token.symbol(), "rA #0", "symbol");
         assertTrue(address(token) != address(otherToken), "distinct");
         assertEq(IReceivableQueue(token.queue()).acquirer(), acquirer, "queue acquirer");
-        assertEq(token.whitelister(), acquirer, "whitelister");
+        assertEq(IReceivableQueue(token.queue()).whitelister(), acquirer, "queue whitelister");
         assertEq(IReceivableQueue(token.queue()).signer(), signer, "queue signer");
         assertFalse(token.isWhitelisted(acquirer), "acquirer whitelisted on first mint");
         assertTrue(token.isWhitelisted(lender), "lender whitelisted by whitelister");
-        assertFalse(otherToken.isWhitelisted(acquirer), "whitelist is per token");
+        assertFalse(otherToken.isWhitelisted(acquirer), "acquirer has not minted on other token");
         assertEq(token.asset(), address(loanToken), "asset");
         assertEq(token.decimals(), 18, "decimals");
         assertEq(factory.midnight(), address(midnight), "factory midnight");
@@ -194,7 +194,7 @@ contract ReceivableTokenTest is BaseTest {
         vm.mockCall(address(loanToken), abi.encodeWithSelector(IERC20.decimals.selector), abi.encode(uint8(6)));
         address predicted = predictReceivableTokenAddress(address(queue), 1);
         vm.expectEmit(predicted);
-        emit IReceivableToken.Constructor(address(queue), address(midnight), address(loanToken), acquirer, 6);
+        emit IReceivableToken.Constructor(address(queue), address(midnight), address(loanToken), 6);
         vm.expectEmit(predicted);
         emit IReceivableToken.Initialize(BORROW_POWER, 1, "Receivable A #1", "rA #1");
         IReceivableToken created = IReceivableToken(_push(queue, 1_000e18));
@@ -360,11 +360,14 @@ contract ReceivableTokenTest is BaseTest {
 
     function testWhitelistWithoutMinting() public {
         assertFalse(token.isWhitelisted(stranger), "not whitelisted");
-        vm.expectEmit(address(token));
-        emit IReceivableToken.Whitelist(stranger, acquirer);
+        vm.expectEmit(address(queue));
+        emit IReceivableQueue.Whitelist(stranger, acquirer);
         vm.prank(acquirer);
-        token.whitelist(stranger);
+        queue.whitelist(stranger);
+        assertTrue(queue.isWhitelisted(stranger), "whitelisted on queue");
         assertTrue(token.isWhitelisted(stranger), "whitelisted");
+        assertTrue(IReceivableToken(_push(queue, 1)).isWhitelisted(stranger), "future token whitelisted");
+        assertFalse(otherToken.isWhitelisted(stranger), "other queue not whitelisted");
         assertEq(token.balanceOf(stranger), 0, "balance");
         assertEq(token.totalSupply(), 0, "supply");
         assertEq(token.minted(), 0, "minted");
@@ -372,18 +375,18 @@ contract ReceivableTokenTest is BaseTest {
 
     function testWhitelistOnlyWhitelister() public {
         vm.prank(stranger);
-        vm.expectRevert(IReceivableToken.NotWhitelister.selector);
-        token.whitelist(stranger);
+        vm.expectRevert(IReceivableQueue.NotWhitelister.selector);
+        queue.whitelist(stranger);
         assertFalse(token.isWhitelisted(stranger), "stranger not whitelisted");
     }
 
     function testWhitelistEmitsForAlreadyWhitelistedAccount() public {
         _mint(1);
         assertTrue(token.isWhitelisted(lender), "already whitelisted");
-        vm.expectEmit(address(token));
-        emit IReceivableToken.Whitelist(lender, acquirer);
+        vm.expectEmit(address(queue));
+        emit IReceivableQueue.Whitelist(lender, acquirer);
         vm.prank(acquirer);
-        token.whitelist(lender);
+        queue.whitelist(lender);
 
         assertTrue(token.isWhitelisted(lender), "still whitelisted");
         vm.prank(acquirer);
@@ -397,6 +400,8 @@ contract ReceivableTokenTest is BaseTest {
         emit IReceivableToken.Whitelist(acquirer, acquirer);
         _mint(1);
         assertTrue(token.isWhitelisted(acquirer), "whitelisted");
+        assertFalse(queue.isWhitelisted(acquirer), "mint does not whitelist on queue");
+        assertFalse(IReceivableToken(_push(queue, 1)).isWhitelisted(acquirer), "mint only whitelists on that token");
 
         // A second mint does not emit Whitelist again.
         vm.recordLogs();
@@ -409,7 +414,7 @@ contract ReceivableTokenTest is BaseTest {
 
     function testMintDoesNotEmitWhitelistForExplicitlyWhitelistedAccount() public {
         vm.prank(acquirer);
-        token.whitelist(acquirer);
+        queue.whitelist(acquirer);
         assertTrue(token.isWhitelisted(acquirer), "already whitelisted");
         vm.recordLogs();
         _mint(1);

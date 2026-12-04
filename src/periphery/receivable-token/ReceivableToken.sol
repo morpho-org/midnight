@@ -26,8 +26,8 @@ import {IReceivableToken} from "./interfaces/IReceivableToken.sol";
 /// bear the shortfall.
 ///
 /// HOLDERS
-/// @dev Whitelisted accounts are Midnight, this contract, accounts the whitelister adds via `whitelist`, and
-/// accounts that have minted as the acquirer. Whitelisting is permanent.
+/// @dev Midnight and this contract are always whitelisted. The queue's whitelist applies to all its tokens.
+/// Minting as the acquirer also whitelists the minter on this token. Whitelisting is permanent.
 /// @dev Only whitelisted accounts can receive tokens. Zero-value transfers to any account succeed, so a liquidation
 /// that only realizes bad debt works with any receiver.
 /// @dev Midnight, set by the factory, is always whitelisted, so nothing can freeze the tokens supplied as
@@ -66,14 +66,13 @@ contract ReceivableToken is IReceivableToken {
     address public immutable queue;
     address public immutable midnight;
     address public immutable asset;
-    address public immutable whitelister;
     uint8 public immutable decimals;
 
     uint256 public borrowPower;
     uint256 public nonce;
     string public name;
     string public symbol;
-    mapping(address account => bool) internal _isWhitelisted;
+    mapping(address account => bool) internal _mintWhitelisted;
     uint256 public totalSupply;
     mapping(address account => uint256) public balanceOf;
     mapping(address owner => mapping(address spender => uint256)) public allowance;
@@ -87,9 +86,8 @@ contract ReceivableToken is IReceivableToken {
         IReceivableQueue deployer = IReceivableQueue(queue);
         midnight = deployer.midnight();
         asset = deployer.asset();
-        whitelister = deployer.whitelister();
         decimals = IERC20(asset).decimals();
-        emit Constructor(queue, midnight, asset, whitelister, decimals);
+        emit Constructor(queue, midnight, asset, decimals);
     }
 
     /// @dev The queue calls this once, immediately after deploying the token for its settlement nonce.
@@ -102,15 +100,6 @@ contract ReceivableToken is IReceivableToken {
         name = string.concat(deployer.name(), suffix);
         symbol = string.concat(deployer.symbol(), suffix);
         emit Initialize(_borrowPower, _nonce, name, symbol);
-    }
-
-    /// WHITELISTER FUNCTION ///
-
-    /// @dev Whitelists `account` permanently. Emits `Whitelist` even if the account is already whitelisted.
-    function whitelist(address account) external {
-        require(msg.sender == whitelister, NotWhitelister());
-        _isWhitelisted[account] = true;
-        emit Whitelist(account, msg.sender);
     }
 
     /// MINTER FUNCTIONS ///
@@ -189,9 +178,9 @@ contract ReceivableToken is IReceivableToken {
 
     /// VIEW FUNCTIONS ///
 
-    /// @dev Midnight and this contract are always whitelisted; other accounts are whitelisted via `whitelist` or `mint`.
     function isWhitelisted(address account) public view returns (bool) {
-        return account == midnight || account == address(this) || _isWhitelisted[account];
+        return account == midnight || account == address(this) || _mintWhitelisted[account]
+            || IReceivableQueue(queue).isWhitelisted(account);
     }
 
     /// @dev Receipts held by the contract.
@@ -232,8 +221,8 @@ contract ReceivableToken is IReceivableToken {
         require(amount <= borrowPower - minted, ExceedsReceivables());
         minted += amount;
 
-        if (!_isWhitelisted[msg.sender]) {
-            _isWhitelisted[msg.sender] = true;
+        if (!_mintWhitelisted[msg.sender] && !IReceivableQueue(queue).isWhitelisted(msg.sender)) {
+            _mintWhitelisted[msg.sender] = true;
             emit Whitelist(msg.sender, msg.sender);
         }
         emit Mint(msg.sender, amount);

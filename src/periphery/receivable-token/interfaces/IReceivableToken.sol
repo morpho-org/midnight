@@ -17,13 +17,12 @@ interface IReceivableToken is IERC20, ILiquidateCallback, IRepayCallback {
     error NotMidnight();
     error NotQueue();
     error NotWhitelisted();
-    error NotWhitelister();
 
     // forgefmt: disable-start
     /// EVENTS ///
     event Transfer(address indexed from, address indexed to, uint256 value);
     event Approval(address indexed owner, address indexed spender, uint256 value);
-    event Constructor(address indexed queue, address indexed midnight, address indexed asset, address whitelister, uint8 decimals);
+    event Constructor(address indexed queue, address indexed midnight, address indexed asset, uint8 decimals);
     event Initialize(uint256 borrowPower, uint256 nonce, string name, string symbol);
     event Whitelist(address indexed account, address indexed caller);
     event Mint(address indexed account, uint256 amount);
@@ -39,7 +38,6 @@ interface IReceivableToken is IERC20, ILiquidateCallback, IRepayCallback {
     function symbol() external view returns (string memory);
     function decimals() external view returns (uint8);
     function allowance(address owner, address spender) external view returns (uint256);
-    function whitelister() external view returns (address);
     function isWhitelisted(address account) external view returns (bool);
     function borrowPower() external view returns (uint256);
     function nonce() external view returns (uint256);
@@ -51,7 +49,6 @@ interface IReceivableToken is IERC20, ILiquidateCallback, IRepayCallback {
 
     /// FUNCTIONS ///
     function initialize(uint256 borrowPower, uint256 nonce) external;
-    function whitelist(address account) external;
     function mint(uint256 amount) external;
     function mintAndRedeem(uint256 amount, address receiver) external;
     function redeem(uint256 amount, address receiver) external;

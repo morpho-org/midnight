@@ -54,6 +54,7 @@ Verifiers should check `isReceivableToken(token)` on the expected factory and th
 ### `ReceivableQueue`
 
 Receives payments at a fixed address. The owner is set at creation and can transfer ownership or change the acquirer without changing where payments are sent.
+The whitelister can permanently allow an account to receive any current or future token from this queue.
 Anyone can relay queue-bound signed settlement reports in nonce order.
 Negative amounts carry forward as a deficit; any remaining positive amount becomes the borrow power of a new token.
 The queue deploys and initializes the token with its borrow power and nonce in the same transaction, then registers it with the factory.
@@ -66,6 +67,7 @@ An ERC-20 claim on a settlement that can be used as Midnight collateral.
 Only the queue's current acquirer can mint, up to the token's remaining borrow power, including on tokens created before an acquirer change.
 The acquirer can use `mintAndRedeem` to collect funds they did not borrow against. Changing the acquirer does not move existing balances or remove whitelisting.
 Only whitelisted accounts can receive nonzero transfers. Tokens redeem one for one, first come, first served while funded.
+Midnight and the token itself are always whitelisted. Minting whitelists the acquirer on that token only, unless the queue already allows the account.
 On markets whose loan token is the asset, the token can redeem collateral during repayment or liquidation.
 
 ## Libraries
