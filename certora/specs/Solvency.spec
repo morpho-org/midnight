@@ -82,11 +82,11 @@ ghost CVL_mulDivUp(uint256, uint256, uint256) returns uint256;
 /// IdLib summaries.
 
 // Mapping from market id to its loan token.
-// We use persistent ghost as the loan token of a market id never changes, also not when bad tokens havoc the state.
+// We use persistent ghost, as the loan token of a market id never changes, even if bad tokens havoc the state.
 persistent ghost mapping(bytes32 => address) loantoken;
 
 // Mapping from market id and collateral index to the corresponding collateral token.
-// We use persistent ghost as the collateral tokens of a market id never change, also not when bad tokens havoc the state.
+// We use persistent ghost, as the collateral tokens of a market id never change, even if bad tokens havoc the state.
 persistent ghost mapping(bytes32 => mapping(uint128 => address)) collateralToken;
 
 ghost hash(bytes32) returns bytes32;
