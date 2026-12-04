@@ -21,6 +21,20 @@ The owner is included in the creation code and combined with the salt, so differ
 
 The factory records callbacks in `callbackOf` and `isBlueBuyCallback`.
 
+### `SignedPoolBlueBuyCallback`
+
+Funds a Midnight buy from a Blue position owned by the callback, using a maker-selected swap adapter.
+Sign the full offer with the ordinary ratifier and set `callbackData` to `abi.encode(blueMarket, limitPrice, swapper)`.
+The FX limit is the minimum raw Midnight loan-token units per raw Blue source-token unit, scaled by `1e36`.
+For same-token funding use a zero swapper and a limit of `1e36`.
+
+For a cross-token fill, the callback withdraws up to the signed FX budget, requires fresh loan tokens to settle the exact amount Midnight requests, and returns unused source tokens to the owner.
+`buyerAssetsBound` covers Blue funding. Simulate the take to check execution at the pool's current price.
+
+`UniswapV3PoolSwapper` uses SwapRouter02 to buy that exact output in the pool identified by the signed token pair and the adapter's immutable fee tier.
+Makers should verify the adapter and its router before signing. To quote several pools, sign one offer leaf per adapter.
+Use the same Midnight group and cap across variants to enforce shared offer capacity, and account for the shared Blue position when quoting.
+
 ### `BlueFallbackRolling`
 
 Permissionlessly refinances a borrower's Midnight debt into a user-selected Morpho Blue market once the Midnight market reaches the configured start timestamp.
