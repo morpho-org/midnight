@@ -35,7 +35,6 @@ contract ReceivableQueue is IReceivableQueue {
     uint256 public outstanding;
 
     uint256 internal transient pendingBorrowPower;
-    uint64 internal transient pendingSettlementDate;
     uint256 internal transient pendingNonce;
 
     constructor(
@@ -58,13 +57,13 @@ contract ReceivableQueue is IReceivableQueue {
     }
 
     /// @dev Anyone can relay a signed report. Negative amounts reduce the capacity of future tokens, not existing ones.
-    function pushSettlement(uint256 nonce, int256 amount, uint64 settlementDate, Signature calldata signature)
+    function pushSettlement(uint256 nonce, int256 amount, Signature calldata signature)
         external
         returns (address token)
     {
         require(nonce == nextNonce++, InvalidNonce());
 
-        bytes32 hashStruct = keccak256(abi.encode(SETTLEMENT_TYPEHASH, nonce, amount, settlementDate));
+        bytes32 hashStruct = keccak256(abi.encode(SETTLEMENT_TYPEHASH, nonce, amount));
         bytes32 domainSeparator = keccak256(abi.encode(EIP712_DOMAIN_TYPEHASH, block.chainid, address(this)));
         bytes32 digest = keccak256(bytes.concat("\x19\x01", domainSeparator, hashStruct));
         // forge-lint: disable-next-item(ecrecover) malleability is ok thanks to the nonce.
@@ -84,14 +83,14 @@ contract ReceivableQueue is IReceivableQueue {
             capacity = positiveAmount - absorbed;
 
             if (capacity != 0) {
-                token = _createToken(nonce, capacity, settlementDate);
+                token = _createToken(nonce, capacity);
                 tokens.push(token);
                 borrowPower[token] = capacity;
                 outstanding += capacity;
             }
         }
 
-        emit PushSettlement(nonce, amount, settlementDate, token, capacity, deficit, msg.sender);
+        emit PushSettlement(nonce, amount, token, capacity, deficit, msg.sender);
     }
 
     /// @dev Routes assets held by the queue. Any credit left after paying all tokens stays for future settlements.
@@ -134,17 +133,15 @@ contract ReceivableQueue is IReceivableQueue {
     }
 
     /// @dev Constructor parameters that do not affect the token's deterministic address.
-    function pendingToken() external view returns (uint256, uint64, uint256) {
-        return (pendingBorrowPower, pendingSettlementDate, pendingNonce);
+    function pendingToken() external view returns (uint256, uint256) {
+        return (pendingBorrowPower, pendingNonce);
     }
 
-    function _createToken(uint256 nonce, uint256 capacity, uint64 settlementDate) internal returns (address token) {
+    function _createToken(uint256 nonce, uint256 capacity) internal returns (address token) {
         pendingBorrowPower = capacity;
-        pendingSettlementDate = settlementDate;
         pendingNonce = nonce;
         token = address(new ReceivableToken{salt: bytes32(nonce)}());
         delete pendingBorrowPower;
-        delete pendingSettlementDate;
         delete pendingNonce;
         IReceivableQueueFactory(factory).registerToken(token);
     }

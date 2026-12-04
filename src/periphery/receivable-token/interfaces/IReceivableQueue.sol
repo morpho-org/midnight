@@ -8,7 +8,7 @@ struct Signature {
     bytes32 s;
 }
 
-bytes32 constant SETTLEMENT_TYPEHASH = keccak256("Settlement(uint256 nonce,int256 amount,uint64 settlementDate)");
+bytes32 constant SETTLEMENT_TYPEHASH = keccak256("Settlement(uint256 nonce,int256 amount)");
 bytes32 constant EIP712_DOMAIN_TYPEHASH = keccak256("EIP712Domain(uint256 chainId,address verifyingContract)");
 
 interface IReceivableQueue {
@@ -17,7 +17,7 @@ interface IReceivableQueue {
     error InvalidAmount();
 
     // forgefmt: disable-start
-    event PushSettlement(uint256 indexed nonce, int256 amount, uint64 settlementDate, address indexed token, uint256 borrowPower, uint256 deficit, address caller);
+    event PushSettlement(uint256 indexed nonce, int256 amount, address indexed token, uint256 borrowPower, uint256 deficit, address caller);
     event Distribute(address indexed token, uint256 amount, address indexed caller);
     event Pop(address indexed token, address indexed caller);
     // forgefmt: disable-end
@@ -41,9 +41,7 @@ interface IReceivableQueue {
     function nextNonce() external view returns (uint256);
     function computeTokenAddress(uint256 nonce) external view returns (address);
 
-    function pendingToken() external view returns (uint256 borrowPower_, uint64 settlementDate, uint256 nonce);
-    function pushSettlement(uint256 nonce, int256 amount, uint64 settlementDate, Signature calldata signature)
-        external
-        returns (address token);
+    function pendingToken() external view returns (uint256 borrowPower_, uint256 nonce);
+    function pushSettlement(uint256 nonce, int256 amount, Signature calldata signature) external returns (address token);
     function distribute(uint256 maxTokens) external returns (uint256 distributed);
 }

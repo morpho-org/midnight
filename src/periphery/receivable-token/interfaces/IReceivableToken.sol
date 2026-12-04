@@ -22,7 +22,7 @@ interface IReceivableToken is IERC20, ILiquidateCallback, IRepayCallback {
     /// EVENTS ///
     event Transfer(address indexed from, address indexed to, uint256 value);
     event Approval(address indexed owner, address indexed spender, uint256 value);
-    event Constructor(address indexed queue, address indexed midnight, address indexed asset, address acquirer, address whitelister, address signer, string name, string symbol, uint8 decimals, uint256 borrowPower, uint64 settlementDate, uint256 nonce);
+    event Constructor(address indexed queue, address indexed midnight, address indexed asset, address acquirer, address whitelister, address signer, string name, string symbol, uint8 decimals, uint256 borrowPower, uint256 nonce);
     event Whitelist(address indexed account, address indexed caller);
     event Mint(address indexed account, uint256 amount);
     event Redeem(address indexed caller, address indexed receiver, uint256 amount);
@@ -42,7 +42,6 @@ interface IReceivableToken is IERC20, ILiquidateCallback, IRepayCallback {
     function signer() external view returns (address);
     function isWhitelisted(address account) external view returns (bool);
     function borrowPower() external view returns (uint256);
-    function settlementDate() external view returns (uint64);
     function nonce() external view returns (uint256);
     function minted() external view returns (uint256);
 

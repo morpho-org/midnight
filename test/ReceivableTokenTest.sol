@@ -70,17 +70,11 @@ contract ReceivableTokenTest is BaseTest {
 
     function _push(IReceivableQueue target, int256 amount) internal returns (address) {
         uint256 nonce = target.nextNonce();
-        // forge-lint: disable-next-line(unsafe-typecast)
-        uint64 settlementDate = uint64(maturity);
-        return target.pushSettlement(nonce, amount, settlementDate, _sign(target, nonce, amount, settlementDate));
+        return target.pushSettlement(nonce, amount, _sign(target, nonce, amount));
     }
 
-    function _sign(IReceivableQueue target, uint256 nonce, int256 amount, uint64 settlementDate)
-        internal
-        view
-        returns (Signature memory)
-    {
-        bytes32 structHash = keccak256(abi.encode(SETTLEMENT_TYPEHASH, nonce, amount, settlementDate));
+    function _sign(IReceivableQueue target, uint256 nonce, int256 amount) internal view returns (Signature memory) {
+        bytes32 structHash = keccak256(abi.encode(SETTLEMENT_TYPEHASH, nonce, amount));
         bytes32 domainSeparator = keccak256(abi.encode(EIP712_DOMAIN_TYPEHASH, block.chainid, address(target)));
         bytes32 digest = keccak256(bytes.concat("\x19\x01", domainSeparator, structHash));
         (uint8 v, bytes32 r, bytes32 s) = vm.sign(signerKey, digest);
@@ -184,14 +178,11 @@ contract ReceivableTokenTest is BaseTest {
         assertTrue(otherToken.isWhitelisted(address(midnight)), "midnight whitelisted");
         assertEq(token.borrowPower(), BORROW_POWER, "borrow power");
         assertEq(otherToken.borrowPower(), OTHER_BORROW_POWER, "other borrow power");
-        assertEq(token.settlementDate(), maturity, "settlement date");
         assertEq(token.nonce(), 0, "nonce");
     }
 
     function testDecimalsMirrorAsset() public {
         vm.mockCall(address(loanToken), abi.encodeWithSelector(IERC20.decimals.selector), abi.encode(uint8(6)));
-        // forge-lint: disable-next-line(unsafe-typecast)
-        uint64 settlementDate = uint64(maturity);
         vm.expectEmit(queue.computeTokenAddress(1));
         emit IReceivableToken.Constructor(
             address(queue),
@@ -204,16 +195,15 @@ contract ReceivableTokenTest is BaseTest {
             "rA #1",
             6,
             BORROW_POWER,
-            settlementDate,
             1
         );
         IReceivableToken created = IReceivableToken(_push(queue, 1_000e18));
         assertEq(created.decimals(), 6, "decimals");
 
         vm.clearMockedCalls();
-        Signature memory sig = _sign(queue, 2, 1_000e18, settlementDate);
+        Signature memory sig = _sign(queue, 2, 1_000e18);
         vm.expectRevert();
-        queue.pushSettlement(2, 1_000e18, settlementDate, sig);
+        queue.pushSettlement(2, 1_000e18, sig);
         assertEq(queue.nextNonce(), 2, "nonce unchanged");
     }
 

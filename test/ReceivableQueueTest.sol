@@ -10,9 +10,7 @@ import {IReceivableQueueFactory} from "../src/periphery/receivable-token/interfa
 import {IReceivableToken} from "../src/periphery/receivable-token/interfaces/IReceivableToken.sol";
 
 contract ReceivableQueueTest is Test {
-    uint64 internal constant SETTLEMENT_DATE = 1_800_000_000;
-    bytes32 internal constant SETTLEMENT_TYPEHASH =
-        keccak256("Settlement(uint256 nonce,int256 amount,uint64 settlementDate)");
+    bytes32 internal constant SETTLEMENT_TYPEHASH = keccak256("Settlement(uint256 nonce,int256 amount)");
     bytes32 internal constant EIP712_DOMAIN_TYPEHASH =
         keccak256("EIP712Domain(uint256 chainId,address verifyingContract)");
 
@@ -39,24 +37,24 @@ contract ReceivableQueueTest is Test {
         deal(address(asset), payer, type(uint128).max);
     }
 
-    function _sign(uint256 key, address verifyingQueue, uint256 chainId, uint256 nonce, int256 amount, uint64 date)
+    function _sign(uint256 key, address verifyingQueue, uint256 chainId, uint256 nonce, int256 amount)
         internal
         pure
         returns (Signature memory)
     {
-        bytes32 structHash = keccak256(abi.encode(SETTLEMENT_TYPEHASH, nonce, amount, date));
+        bytes32 structHash = keccak256(abi.encode(SETTLEMENT_TYPEHASH, nonce, amount));
         bytes32 separator = keccak256(abi.encode(EIP712_DOMAIN_TYPEHASH, chainId, verifyingQueue));
         (uint8 v, bytes32 r, bytes32 s) = vm.sign(key, keccak256(bytes.concat("\x19\x01", separator, structHash)));
         return Signature({v: v, r: r, s: s});
     }
 
-    function _signature(uint256 nonce, int256 amount, uint64 date) internal view returns (Signature memory) {
-        return _sign(signerKey, address(queue), block.chainid, nonce, amount, date);
+    function _signature(uint256 nonce, int256 amount) internal view returns (Signature memory) {
+        return _sign(signerKey, address(queue), block.chainid, nonce, amount);
     }
 
     function _push(int256 amount) internal returns (address) {
         uint256 nonce = queue.nextNonce();
-        return queue.pushSettlement(nonce, amount, SETTLEMENT_DATE, _signature(nonce, amount, SETTLEMENT_DATE));
+        return queue.pushSettlement(nonce, amount, _signature(nonce, amount));
     }
 
     function _pay(uint256 amount) internal {
@@ -90,15 +88,14 @@ contract ReceivableQueueTest is Test {
     }
 
     function testPushSettlementByStranger() public {
-        uint64 date = SETTLEMENT_DATE;
         address predicted = queue.computeTokenAddress(0);
-        Signature memory sig = _signature(0, 100, date);
+        Signature memory sig = _signature(0, 100);
         assertEq(predicted.code.length, 0);
 
         vm.expectEmit(address(queue));
-        emit IReceivableQueue.PushSettlement(0, 100, date, predicted, 100, 0, stranger);
+        emit IReceivableQueue.PushSettlement(0, 100, predicted, 100, 0, stranger);
         vm.prank(stranger);
-        address created = queue.pushSettlement(0, 100, date, sig);
+        address created = queue.pushSettlement(0, 100, sig);
         assertEq(created, predicted);
         assertEq(queue.nextNonce(), 1);
         assertEq(queue.length(), 1);
@@ -106,63 +103,57 @@ contract ReceivableQueueTest is Test {
         assertEq(queue.borrowPower(created), 100);
         assertEq(queue.paid(created), 0);
         assertEq(queue.outstanding(), 100);
-        assertEq(IReceivableToken(created).settlementDate(), date);
-        (uint256 pendingBorrowPower, uint64 pendingDate, uint256 pendingNonce) = queue.pendingToken();
+        (uint256 pendingBorrowPower, uint256 pendingNonce) = queue.pendingToken();
         assertEq(pendingBorrowPower, 0);
-        assertEq(pendingDate, 0);
         assertEq(pendingNonce, 0);
     }
 
     function testPushSettlementInvalidSignature() public {
-        uint64 date = SETTLEMENT_DATE;
-        Signature memory sig = _signature(0, 100, date);
-        Signature memory wrongKey = _sign(uint256(1), address(queue), block.chainid, 0, 100, date);
+        Signature memory sig = _signature(0, 100);
+        Signature memory wrongKey = _sign(uint256(1), address(queue), block.chainid, 0, 100);
         vm.expectRevert(IReceivableQueue.InvalidSignature.selector);
-        queue.pushSettlement(0, 100, date, wrongKey);
+        queue.pushSettlement(0, 100, wrongKey);
 
         Signature memory invalidV = Signature({v: 0, r: sig.r, s: sig.s});
         vm.expectRevert(IReceivableQueue.InvalidSignature.selector);
-        queue.pushSettlement(0, 100, date, invalidV);
+        queue.pushSettlement(0, 100, invalidV);
 
         vm.expectRevert(IReceivableQueue.InvalidSignature.selector);
-        queue.pushSettlement(0, -100, date, sig);
-        vm.expectRevert(IReceivableQueue.InvalidSignature.selector);
-        queue.pushSettlement(0, 100, date + 1, sig);
+        queue.pushSettlement(0, -100, sig);
 
         IReceivableQueue otherQueue =
             IReceivableQueue(factory.createQueue(stranger, address(asset), signer, whitelister, "Receivable", "R"));
         vm.expectRevert(IReceivableQueue.InvalidSignature.selector);
-        otherQueue.pushSettlement(0, 100, date, sig);
+        otherQueue.pushSettlement(0, 100, sig);
         assertEq(otherQueue.nextNonce(), 0);
 
-        Signature memory wrongChain = _sign(signerKey, address(queue), block.chainid + 1, 0, 100, date);
+        Signature memory wrongChain = _sign(signerKey, address(queue), block.chainid + 1, 0, 100);
         vm.expectRevert(IReceivableQueue.InvalidSignature.selector);
-        queue.pushSettlement(0, 100, date, wrongChain);
+        queue.pushSettlement(0, 100, wrongChain);
         assertEq(queue.nextNonce(), 0);
     }
 
     function testPushSettlementOutOfOrderSkippedAndReplayedNonces() public {
-        uint64 date = SETTLEMENT_DATE;
-        Signature memory first = _signature(0, 100, date);
-        Signature memory second = _signature(1, 200, date);
-        Signature memory skipped = _signature(3, 300, date);
+        Signature memory first = _signature(0, 100);
+        Signature memory second = _signature(1, 200);
+        Signature memory skipped = _signature(3, 300);
         vm.expectRevert(IReceivableQueue.InvalidNonce.selector);
-        queue.pushSettlement(1, 200, date, second);
+        queue.pushSettlement(1, 200, second);
 
-        queue.pushSettlement(0, 100, date, first);
+        queue.pushSettlement(0, 100, first);
         vm.expectRevert(IReceivableQueue.InvalidNonce.selector);
-        queue.pushSettlement(0, 100, date, first);
+        queue.pushSettlement(0, 100, first);
         vm.expectRevert(IReceivableQueue.InvalidNonce.selector);
-        queue.pushSettlement(3, 300, date, skipped);
+        queue.pushSettlement(3, 300, skipped);
         assertEq(queue.nextNonce(), 1);
 
-        queue.pushSettlement(1, 200, date, second);
+        queue.pushSettlement(1, 200, second);
         assertEq(queue.nextNonce(), 2);
     }
 
     function testPushSettlementWithoutToken() public {
         vm.expectEmit(address(queue));
-        emit IReceivableQueue.PushSettlement(0, -100, SETTLEMENT_DATE, address(0), 0, 100, address(this));
+        emit IReceivableQueue.PushSettlement(0, -100, address(0), 0, 100, address(this));
         assertEq(_push(-100), address(0));
         assertEq(queue.deficit(), 100);
         assertEq(queue.nextNonce(), 1);
@@ -181,9 +172,9 @@ contract ReceivableQueueTest is Test {
     }
 
     function testPushSettlementRejectsMinimumAmount() public {
-        Signature memory sig = _signature(0, type(int256).min, SETTLEMENT_DATE);
+        Signature memory sig = _signature(0, type(int256).min);
         vm.expectRevert(IReceivableQueue.InvalidAmount.selector);
-        queue.pushSettlement(0, type(int256).min, SETTLEMENT_DATE, sig);
+        queue.pushSettlement(0, type(int256).min, sig);
         assertEq(queue.deficit(), 0);
         assertEq(queue.nextNonce(), 0);
     }

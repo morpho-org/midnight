@@ -19,7 +19,7 @@ import {IReceivableToken} from "./interfaces/IReceivableToken.sol";
 /// REPORT
 /// @dev The queue verifies the signed settlement report and fixes this token's borrow power after deducting any
 /// carried deficit. Only the acquirer can mint, up to that borrow power. The acquirer can mint and redeem to collect
-/// the portion it did not use as collateral. The settlement date is informational.
+/// the portion it did not use as collateral.
 ///
 /// REDEMPTIONS
 /// @dev Tokens redeem one for one, first come, first served: if the receipts fall short, the last holders to redeem
@@ -70,7 +70,6 @@ contract ReceivableToken is IReceivableToken {
     address public immutable whitelister;
     address public immutable signer;
     uint256 public immutable borrowPower;
-    uint64 public immutable settlementDate;
     uint256 public immutable nonce;
     uint8 public immutable decimals;
 
@@ -93,24 +92,13 @@ contract ReceivableToken is IReceivableToken {
         acquirer = deployer.acquirer();
         whitelister = deployer.whitelister();
         signer = deployer.signer();
-        (borrowPower, settlementDate, nonce) = deployer.pendingToken();
+        (borrowPower, nonce) = deployer.pendingToken();
         decimals = IERC20(asset).decimals();
         string memory suffix = string.concat(" #", _toString(nonce));
         name = string.concat(deployer.name(), suffix);
         symbol = string.concat(deployer.symbol(), suffix);
         emit Constructor(
-            queue,
-            midnight,
-            asset,
-            acquirer,
-            whitelister,
-            signer,
-            name,
-            symbol,
-            decimals,
-            borrowPower,
-            settlementDate,
-            nonce
+            queue, midnight, asset, acquirer, whitelister, signer, name, symbol, decimals, borrowPower, nonce
         );
     }
 
