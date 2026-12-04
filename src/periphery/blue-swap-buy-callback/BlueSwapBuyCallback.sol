@@ -58,7 +58,7 @@ contract BlueSwapBuyCallback is IBlueSwapBuyCallback {
     }
 
     /// @dev Reverts if the owner position on the requested market is too small or if the liquidity on that market is too small.
-    /// @dev A zero swapper withdraws sourceAssets to this callback without a swap; same-token offers use limitPrice = ORACLE_PRICE_SCALE (or higher for a premium).
+    /// @dev A zero swapper withdraws directly to the callback. Use limitPrice = ORACLE_PRICE_SCALE for same-token fills at par.
     function onBuy(
         bytes32 id,
         Market memory market,
@@ -75,6 +75,7 @@ contract BlueSwapBuyCallback is IBlueSwapBuyCallback {
         uint256 sourceAssets;
         address swapper;
         if (buyerAssets > 0) {
+            uint256 balanceBefore = IERC20Extended(market.loanToken).balanceOf(address(this));
             sourceAssets = buyerAssets.mulDivDown(ORACLE_PRICE_SCALE, limitPrice);
             bytes memory swapData;
             (swapper, swapData) = abi.decode(takerData, (address, bytes));
@@ -92,6 +93,8 @@ contract BlueSwapBuyCallback is IBlueSwapBuyCallback {
                     InvalidSwapCallback()
                 );
             }
+            uint256 balanceAfter = IERC20Extended(market.loanToken).balanceOf(address(this));
+            require(UtilsLib.zeroFloorSub(balanceAfter, balanceBefore) >= buyerAssets, InsufficientOutput());
         }
         ERC20Lib.safeApprove(market.loanToken, MIDNIGHT, buyerAssets);
         emit OnBuy(msg.sender, id, buyerAssets, sourceAssets, swapper);

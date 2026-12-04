@@ -6,6 +6,7 @@ import {IBuyCallback, IBuyerAssetsBound} from "../../../interfaces/ICallbacks.so
 
 interface IBlueSwapBuyCallback is IBuyCallback, IBuyerAssetsBound {
     /// ERRORS ///
+    error InsufficientOutput();
     error InvalidSwapCallback();
     error NotMidnight();
     error NotOwner();
