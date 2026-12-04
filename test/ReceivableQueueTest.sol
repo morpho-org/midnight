@@ -200,6 +200,7 @@ contract ReceivableQueueTest is Test {
         assertEq(queue.outstanding(), 250);
 
         _pay(200);
+        vm.expectCall(address(asset), abi.encodeCall(IERC20.balanceOf, (address(queue))), 2);
         vm.expectEmit(address(queue));
         emit IReceivableQueue.Distribute(first, 100, stranger);
         vm.expectEmit(address(queue));

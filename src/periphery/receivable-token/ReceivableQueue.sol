@@ -95,14 +95,16 @@ contract ReceivableQueue is IReceivableQueue {
     }
 
     /// @dev Routes assets held by the queue. Any credit left after paying all tokens stays for future settlements.
+    /// @dev The asset must debit the queue by exactly the transferred amount without reentering distribution.
     function distribute(uint256 maxTokens) external returns (uint256 distributed) {
-        for (uint256 i; i < maxTokens && head < tokens.length; ++i) {
-            uint256 balance = IERC20(asset).balanceOf(address(this));
-            if (balance == 0) break;
+        if (maxTokens == 0 || head == tokens.length) return 0;
 
+        uint256 balance = IERC20(asset).balanceOf(address(this));
+        for (uint256 i; i < maxTokens && balance != 0 && head < tokens.length; ++i) {
             address token = tokens[head];
             uint256 remaining = borrowPower[token] - paid[token];
             uint256 amount = UtilsLib.min(remaining, balance);
+            balance -= amount;
             paid[token] += amount;
             outstanding -= amount;
             distributed += amount;
