@@ -19,8 +19,8 @@ Zero buys neither withdraw nor call the swapper, and their taker data may be emp
 `buyerAssetsBound` returns Midnight loan-token units: the minimum of the Blue supply position, market liquidity and Blue's token balance, multiplied by `limitPrice / ORACLE_PRICE_SCALE` and rounded down.
 
 Every positive buy withdraws `sourceAssets = buyerAssets * ORACLE_PRICE_SCALE / limitPrice`, rounded down, to the swapper, or to the callback itself if the swapper is zero.
-A zero swapper skips the swap without checking token equality; Midnight's pull still enforces payment.
-Same-token offers sign `limitPrice = 1e36` (or higher for a premium), and takers pass `abi.encode(address(0), bytes(""))` as taker data to skip the swap.
+The callback requires its Midnight loan-token balance to increase by at least `buyerAssets` before approving payment.
+Same-token offers at par sign `limitPrice = 1e36`, and takers pass `abi.encode(address(0), bytes(""))` as taker data to skip the swap.
 At `limitPrice = 1e36`, the bound equals the available Blue assets.
 Every successful callback emits `OnBuy(caller, id, buyerAssets, sourceAssets, swapper)`, including zero buys and direct withdrawals; `swapper` is zero when no swap happens.
 
