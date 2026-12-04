@@ -9,8 +9,8 @@ import {MorphoBalancesLib} from "../../../lib/morpho-blue/src/libraries/peripher
 import {SharesMathLib} from "../../../lib/morpho-blue/src/libraries/SharesMathLib.sol";
 import {UtilsLib} from "../../libraries/UtilsLib.sol";
 import {SafeTransferLib} from "../../libraries/SafeTransferLib.sol";
-import {IBlueBuyCallback} from "./interfaces/IBlueBuyCallback.sol";
-import {IERC20Extended} from "./interfaces/IERC20Extended.sol";
+import {IBlueBuyCallback} from "../blue-buy-callback/interfaces/IBlueBuyCallback.sol";
+import {IERC20Extended} from "../blue-buy-callback/interfaces/IERC20Extended.sol";
 
 /// @dev Shared Blue position management for Midnight buy callbacks.
 /// @dev The positions on the Blue markets are acquired through supplies on behalf of this contract (permissionless).
@@ -19,7 +19,7 @@ import {IERC20Extended} from "./interfaces/IERC20Extended.sol";
 /// @dev Inherits the token safety requirements of Midnight (see Midnight.sol).
 /// @dev Anyone authorized by the owner on Midnight can pull this contract's Blue positions through a take on Midnight on behalf of OWNER.
 /// @dev An account authorized on Blue to act on behalf of this contract can notably borrow on its behalf, which is not the expected use-case, but it is not explicitly prevented because it does not affect onBuy.
-abstract contract BlueBuyCallbackBase is IBlueBuyCallback {
+abstract contract BlueBuyFunding is IBlueBuyCallback {
     using MarketParamsLib for MarketParams;
     using MorphoBalancesLib for IMorpho;
     using SharesMathLib for uint256;

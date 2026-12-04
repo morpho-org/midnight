@@ -8,7 +8,7 @@ import {Market} from "../../interfaces/IMidnight.sol";
 import {CALLBACK_SUCCESS} from "../../libraries/ConstantsLib.sol";
 import {SafeTransferLib} from "../../libraries/SafeTransferLib.sol";
 import {UtilsLib} from "../../libraries/UtilsLib.sol";
-import {BlueBuyCallbackBase} from "../blue-buy-callback/BlueBuyCallbackBase.sol";
+import {BlueBuyFunding} from "./BlueBuyFunding.sol";
 import {IERC20Extended} from "../blue-buy-callback/interfaces/IERC20Extended.sol";
 import {ERC20Lib} from "../libraries/ERC20Lib.sol";
 import {ISignedPoolSwapper} from "./interfaces/ISignedPoolSwapper.sol";
@@ -16,7 +16,7 @@ import {ISignedPoolSwapper} from "./interfaces/ISignedPoolSwapper.sol";
 /// @dev Offer data is abi.encode(MarketParams, limitPrice, swapper). The ratifier must bind all three fields.
 /// @dev limitPrice is raw Midnight loan token units per raw Blue loan token unit, scaled by ORACLE_PRICE_SCALE.
 /// @dev For direct same-token funding, use a zero swapper and limitPrice = ORACLE_PRICE_SCALE.
-contract SignedPoolBlueBuyCallback is BlueBuyCallbackBase {
+contract SignedPoolBlueBuyCallback is BlueBuyFunding {
     using UtilsLib for uint256;
 
     error InvalidSwap();
@@ -36,7 +36,7 @@ contract SignedPoolBlueBuyCallback is BlueBuyCallbackBase {
         swapping = false;
     }
 
-    constructor(address _owner, address _midnight, address _blue) BlueBuyCallbackBase(_owner, _midnight, _blue) {}
+    constructor(address _owner, address _midnight, address _blue) BlueBuyFunding(_owner, _midnight, _blue) {}
 
     function onBuy(
         bytes32 id,
