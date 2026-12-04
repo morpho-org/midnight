@@ -6,7 +6,7 @@ This folder contains optional helpers for interacting with Midnight.
 
 Funds a Midnight buy in token A by withdrawing the callback's Blue supply in token B directly to a taker-selected `ISwapper`.
 The swapper delivers the required A to the callback and returns `CALLBACK_SUCCESS`.
-Midnight's subsequent transferFrom enforces payment; pre-existing callback balances may contribute to it.
+Each positive fill must deliver its full loan-token payment to the callback during that fill.
 Nested buys are supported.
 Swappers receive tokens, never Blue authorization.
 Anyone can `skim` rewards or donations to the owner.
