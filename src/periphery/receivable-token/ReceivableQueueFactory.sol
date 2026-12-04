@@ -31,24 +31,6 @@ contract ReceivableQueueFactory is IReceivableQueueFactory {
         emit CreateQueue(queue, acquirer, asset, signer, whitelister, name, symbol, msg.sender);
     }
 
-    function computeQueueAddress(
-        address acquirer,
-        address asset,
-        address signer,
-        address whitelister,
-        string memory name,
-        string memory symbol
-    ) external view returns (address queue) {
-        bytes32 salt = keccak256(abi.encode(acquirer, asset, signer, whitelister, name, symbol));
-        bytes32 initCodeHash = keccak256(
-            bytes.concat(
-                type(ReceivableQueue).creationCode,
-                abi.encode(midnight, acquirer, asset, signer, whitelister, name, symbol)
-            )
-        );
-        return address(uint160(uint256(keccak256(abi.encodePacked(hex"ff", address(this), salt, initCodeHash)))));
-    }
-
     function registerToken(address token) external {
         require(isQueue[msg.sender], NotQueue());
         isReceivableToken[token] = true;

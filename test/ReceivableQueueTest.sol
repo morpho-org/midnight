@@ -65,39 +65,13 @@ contract ReceivableQueueTest is Test {
     }
 
     function testCreateQueue() public {
-        address predicted =
-            factory.computeQueueAddress(stranger, address(asset), signer, whitelister, "Receivable", "R");
-        assertFalse(factory.isQueue(predicted));
-        assertNotEq(predicted, address(queue), "acquirer");
-        assertNotEq(
-            predicted,
-            factory.computeQueueAddress(stranger, address(asset), payer, whitelister, "Receivable", "R"),
-            "signer"
-        );
-        assertNotEq(
-            predicted,
-            factory.computeQueueAddress(stranger, address(asset), signer, payer, "Receivable", "R"),
-            "whitelister"
-        );
-        assertNotEq(
-            predicted, factory.computeQueueAddress(stranger, payer, signer, whitelister, "Receivable", "R"), "asset"
-        );
-        assertNotEq(
-            predicted, factory.computeQueueAddress(stranger, address(asset), signer, whitelister, "R", "R"), "name"
-        );
-        assertNotEq(
-            predicted,
-            factory.computeQueueAddress(stranger, address(asset), signer, whitelister, "Receivable", "Receivable"),
-            "symbol"
-        );
-
-        vm.expectEmit(address(factory));
+        vm.expectEmit(false, true, true, true, address(factory));
         emit IReceivableQueueFactory.CreateQueue(
-            predicted, stranger, address(asset), signer, whitelister, "Receivable", "R", payer
+            address(0), stranger, address(asset), signer, whitelister, "Receivable", "R", payer
         );
         vm.prank(payer);
         address created = factory.createQueue(stranger, address(asset), signer, whitelister, "Receivable", "R");
-        assertEq(created, predicted);
+        assertNotEq(created, address(queue), "acquirer");
         assertTrue(factory.isQueue(created));
         assertEq(IReceivableQueue(created).factory(), address(factory));
         assertEq(IReceivableQueue(created).midnight(), midnight);

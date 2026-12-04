@@ -21,13 +21,5 @@ interface IReceivableQueueFactory {
         string memory name,
         string memory symbol
     ) external returns (address queue);
-    function computeQueueAddress(
-        address acquirer,
-        address asset,
-        address signer,
-        address whitelister,
-        string memory name,
-        string memory symbol
-    ) external view returns (address queue);
     function registerToken(address token) external;
 }
