@@ -25,10 +25,10 @@ contract BlueFallbackRolling is IBlueFallbackRolling {
     using MarketParamsLib for MarketParams;
     using UtilsLib for uint128;
 
-    address public immutable override MIDNIGHT;
-    address public immutable override BLUE;
+    address public immutable MIDNIGHT;
+    address public immutable BLUE;
 
-    mapping(address user => mapping(bytes32 configId => bool)) public override isConfig;
+    mapping(address user => mapping(bytes32 configId => bool)) public isConfig;
 
     constructor(address _midnight, address _blue) {
         MIDNIGHT = _midnight;
@@ -46,7 +46,7 @@ contract BlueFallbackRolling is IBlueFallbackRolling {
         uint256 incentiveAtEnd,
         uint256 minRollableAssets,
         bool enabled
-    ) external override {
+    ) external {
         require(msg.sender == user || IMidnight(MIDNIGHT).isAuthorized(user, msg.sender), Unauthorized());
         require(start < end, EndNotAfterStart());
         require(incentiveAtEnd <= WAD, IncentiveTooHigh());
@@ -81,7 +81,7 @@ contract BlueFallbackRolling is IBlueFallbackRolling {
         uint256 incentiveAtEnd,
         uint256 minRollableAssets,
         uint256 assets
-    ) external override {
+    ) external {
         bytes32 midnightId = IdLib.toId(midnightMarket);
         bytes32 blueId = Id.unwrap(blueMarketParams.id());
         bytes32 configId =
