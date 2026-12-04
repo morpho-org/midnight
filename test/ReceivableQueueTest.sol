@@ -103,9 +103,6 @@ contract ReceivableQueueTest is Test {
         assertEq(queue.tokenAt(0), created);
         assertEq(queue.borrowPower(created), 100);
         assertEq(queue.paid(created), 0);
-        (uint256 pendingBorrowPower, uint256 pendingNonce) = queue.pendingToken();
-        assertEq(pendingBorrowPower, 0);
-        assertEq(pendingNonce, 0);
     }
 
     function testPushSettlementInvalidSignature() public {

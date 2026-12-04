@@ -68,10 +68,10 @@ contract ReceivableToken is IReceivableToken {
     address public immutable asset;
     address public immutable acquirer;
     address public immutable whitelister;
-    uint256 public immutable borrowPower;
-    uint256 public immutable nonce;
     uint8 public immutable decimals;
 
+    uint256 public borrowPower;
+    uint256 public nonce;
     string public name;
     string public symbol;
     mapping(address account => bool) internal _isWhitelisted;
@@ -90,12 +90,20 @@ contract ReceivableToken is IReceivableToken {
         asset = deployer.asset();
         acquirer = deployer.acquirer();
         whitelister = deployer.whitelister();
-        (borrowPower, nonce) = deployer.pendingToken();
         decimals = IERC20(asset).decimals();
-        string memory suffix = string.concat(" #", _toString(nonce));
+        emit Constructor(queue, midnight, asset, acquirer, whitelister, decimals);
+    }
+
+    /// @dev The queue calls this once, immediately after deploying the token for its settlement nonce.
+    function initialize(uint256 _borrowPower, uint256 _nonce) external {
+        require(msg.sender == queue, NotQueue());
+        borrowPower = _borrowPower;
+        nonce = _nonce;
+        IReceivableQueue deployer = IReceivableQueue(queue);
+        string memory suffix = string.concat(" #", _toString(_nonce));
         name = string.concat(deployer.name(), suffix);
         symbol = string.concat(deployer.symbol(), suffix);
-        emit Constructor(queue, midnight, asset, acquirer, whitelister, name, symbol, decimals, borrowPower, nonce);
+        emit Initialize(_borrowPower, _nonce, name, symbol);
     }
 
     /// WHITELISTER FUNCTION ///

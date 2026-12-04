@@ -33,9 +33,6 @@ contract ReceivableQueue is IReceivableQueue {
     mapping(address token => uint256) public borrowPower;
     mapping(address token => uint256) public paid;
 
-    uint256 internal transient pendingBorrowPower;
-    uint256 internal transient pendingNonce;
-
     constructor(
         address _midnight,
         address _acquirer,
@@ -123,17 +120,10 @@ contract ReceivableQueue is IReceivableQueue {
         return tokens[index];
     }
 
-    /// @dev Constructor parameters that do not affect the token's deterministic address.
-    function pendingToken() external view returns (uint256, uint256) {
-        return (pendingBorrowPower, pendingNonce);
-    }
-
     function _createToken(uint256 nonce, uint256 capacity) internal returns (address token) {
-        pendingBorrowPower = capacity;
-        pendingNonce = nonce;
-        token = address(new ReceivableToken{salt: bytes32(nonce)}());
-        delete pendingBorrowPower;
-        delete pendingNonce;
+        ReceivableToken created = new ReceivableToken{salt: bytes32(nonce)}();
+        created.initialize(capacity, nonce);
+        token = address(created);
         IReceivableQueueFactory(factory).registerToken(token);
     }
 }

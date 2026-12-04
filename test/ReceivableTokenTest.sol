@@ -182,21 +182,19 @@ contract ReceivableTokenTest is BaseTest {
         assertEq(token.nonce(), 0, "nonce");
     }
 
+    function testInitializeOnlyQueue() public {
+        vm.prank(acquirer);
+        vm.expectRevert(IReceivableToken.NotQueue.selector);
+        token.initialize(BORROW_POWER + 1, 1);
+    }
+
     function testDecimalsMirrorAsset() public {
         vm.mockCall(address(loanToken), abi.encodeWithSelector(IERC20.decimals.selector), abi.encode(uint8(6)));
-        vm.expectEmit(predictReceivableTokenAddress(address(queue), 1));
-        emit IReceivableToken.Constructor(
-            address(queue),
-            address(midnight),
-            address(loanToken),
-            acquirer,
-            acquirer,
-            "Receivable A #1",
-            "rA #1",
-            6,
-            BORROW_POWER,
-            1
-        );
+        address predicted = predictReceivableTokenAddress(address(queue), 1);
+        vm.expectEmit(predicted);
+        emit IReceivableToken.Constructor(address(queue), address(midnight), address(loanToken), acquirer, acquirer, 6);
+        vm.expectEmit(predicted);
+        emit IReceivableToken.Initialize(BORROW_POWER, 1, "Receivable A #1", "rA #1");
         IReceivableToken created = IReceivableToken(_push(queue, 1_000e18));
         assertEq(created.decimals(), 6, "decimals");
 
