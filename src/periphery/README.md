@@ -46,26 +46,29 @@ An onchain mempool for Midnight.
 Its fallback publishes calldata in a `Data` event.
 Calldata is limited to 1,000,000 bytes.
 
+### `ReceivableQueueFactory`
+
+Deploys deterministic queues with `CREATE2` and records them and their tokens in `isQueue` and `isReceivableToken`.
+Verifiers should check `isReceivableToken(token)` on the expected factory and that `IReceivableQueue(token.queue()).signer()` is the expected signer.
+
+### `ReceivableQueue`
+
+Receives payments at a fixed address. The owner is set at creation and can transfer ownership or change the acquirer or whitelister without changing where payments are sent.
+The current whitelister can permanently allow an account to receive any current or future token from this queue. Changing the whitelister leaves existing entries in place.
+Anyone can relay queue-bound signed settlement reports in nonce order.
+Negative amounts carry forward as a deficit; any remaining positive amount becomes the borrow power of a new token.
+The queue deploys and initializes the token with its borrow power and nonce in the same transaction, then registers it with the factory.
+The token address can be computed offchain before deployment using CREATE2 with the queue as deployer, the nonce as salt, and the hash of the token creation bytecode used by that queue.
+Anyone can route the queue's balance to tokens oldest first. Excess payments stay in the queue for future settlements.
+
 ### `ReceivableToken`
 
-An ERC-20 claim on receipts paid to the token contract that can be used as collateral on Midnight.
-Each token redeems for one unit of the asset on a first-come, first-served basis while the contract holds enough receipts.
-
-Accounts mint up to the allowances in a single Merkle report, whose root is fixed at deployment.
-Excess receipts can only be withdrawn by minting within the remaining allowances and redeeming.
-Only whitelisted accounts can receive nonzero transfers. Midnight and the token contract are always whitelisted.
-The immutable whitelister can permanently whitelist an account with `whitelist(account)`, which emits `Whitelist` on every successful call.
-A successful `mint` permanently whitelists the caller and emits `Whitelist` only when first recording the caller.
-
-On markets whose loan token is the asset, borrowers can authorize the token to redeem collateral during repayment.
-Liquidators on those markets can use the token as both receiver and callback to redeem seized tokens without holding them.
-
-### `ReceivableTokenFactory`
-
-Deploys `ReceivableToken`s with `CREATE2` from EIP-712 signed parameters and records them in `isReceivableToken`.
-Each token uses the factory's Midnight address, with `signer`, `whitelister`, and the Merkle root fixed at deployment.
-The factory verifies a `signer` signature over `(whitelister, asset, name, symbol, root, nonce)` bound to `(chainId, factory)`, enforces sequential `nonces[signer]`, and derives the `CREATE2` salt from `(signer, nonce)`.
-Verifiers should check `isReceivableToken(token)` before trusting `token.signer()` or `token.midnight()`.
+An ERC-20 claim on a settlement that can be used as Midnight collateral.
+Only the queue's current acquirer can mint, up to the token's remaining borrow power, including on tokens created before an acquirer change.
+The acquirer can use `mintAndRedeem` to collect funds they did not borrow against. Changing the acquirer does not move existing balances or remove whitelisting.
+Only whitelisted accounts can receive nonzero transfers. Tokens redeem one for one, first come, first served while funded.
+Midnight and the token itself are always whitelisted. Minting whitelists the acquirer on that token only, unless the queue already allows the account.
+On markets whose loan token is the asset, the token can redeem collateral during repayment or liquidation.
 
 ## Libraries
 
