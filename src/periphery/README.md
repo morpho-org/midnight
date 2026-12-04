@@ -46,6 +46,27 @@ An onchain mempool for Midnight.
 Its fallback publishes calldata in a `Data` event.
 Calldata is limited to 1,000,000 bytes.
 
+### `ReceivableToken`
+
+An ERC-20 claim on receipts paid to the token contract that can be used as collateral on Midnight.
+Each token redeems for one unit of the asset on a first-come, first-served basis while the contract holds enough receipts.
+
+Accounts mint up to the allowances in a single Merkle report, whose root is fixed at deployment.
+Excess receipts can only be withdrawn by minting within the remaining allowances and redeeming.
+Only whitelisted accounts can receive nonzero transfers. Midnight and the token contract are always whitelisted.
+The immutable whitelister can permanently whitelist an account with `whitelist(account)`, which emits `Whitelist` on every successful call.
+A successful `mint` permanently whitelists the caller and emits `Whitelist` only when first recording the caller.
+
+On markets whose loan token is the asset, borrowers can authorize the token to redeem collateral during repayment.
+Liquidators on those markets can use the token as both receiver and callback to redeem seized tokens without holding them.
+
+### `ReceivableTokenFactory`
+
+Deploys `ReceivableToken`s with `CREATE2` from EIP-712 signed parameters and records them in `isReceivableToken`.
+Each token uses the factory's Midnight address, with `signer`, `whitelister`, and the Merkle root fixed at deployment.
+The factory verifies a `signer` signature over `(whitelister, asset, name, symbol, root, nonce)` bound to `(chainId, factory)`, enforces sequential `nonces[signer]`, and derives the `CREATE2` salt from `(signer, nonce)`.
+Verifiers should check `isReceivableToken(token)` before trusting `token.signer()` or `token.midnight()`.
+
 ## Libraries
 
 ### `TakeAmountsLib`
