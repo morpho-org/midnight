@@ -16,34 +16,15 @@ methods {
     function isHealthy(Midnight.Market memory, bytes32, address) internal returns (bool) => NONDET;
     function settlementFee(bytes32, uint256) internal returns (uint256) => NONDET;
 
-    // Deterministic TickLib.tickToPrice summary to be able to reference the price in the rules.
+    // Deterministic summaries: the rules refer to the offer price and use the mulDiv facts of MulDivAxioms.spec.
     function TickLib.tickToPrice(uint256 tick) internal returns (uint256) => summaryTickToPrice(tick);
-
-    // mulDiv is a deterministic ghost; the rules below assume only the MulDiv.spec facts they need, via MulDivAxioms.spec.
-    // A nondeterministic overflow flag overapproximates reverts.
-    function UtilsLib.mulDivDown(uint256 x, uint256 y, uint256 d) internal returns (uint256) => summaryMulDivDown(x, y, d);
-    function UtilsLib.mulDivUp(uint256 x, uint256 y, uint256 d) internal returns (uint256) => summaryMulDivUp(x, y, d);
+    function UtilsLib.mulDivDown(uint256 x, uint256 y, uint256 d) internal returns (uint256) => require_uint256(ghostMulDivDown(x, y, d));
+    function UtilsLib.mulDivUp(uint256 x, uint256 y, uint256 d) internal returns (uint256) => require_uint256(ghostMulDivUp(x, y, d));
 }
 
 definition WAD() returns uint256 = 10 ^ 18;
 
 persistent ghost summaryTickToPrice(uint256) returns uint256;
-
-function summaryMulDivDown(uint256 a, uint256 b, uint256 d) returns uint256 {
-    bool overflow;
-    if (overflow || d == 0) {
-        revert();
-    }
-    return require_uint256(ghostMulDivDown(a, b, d));
-}
-
-function summaryMulDivUp(uint256 a, uint256 b, uint256 d) returns uint256 {
-    bool overflow;
-    if (overflow || d == 0) {
-        revert();
-    }
-    return require_uint256(ghostMulDivUp(a, b, d));
-}
 
 //  Only setConsumed and take can modify the consumed mapping.
 rule onlySetConsumedAndTakeChangeConsumed(env e, method f, calldataarg args, address user, bytes32 group) filtered { f -> f.selector != sig:setConsumed(bytes32, uint128, address).selector && f.selector != sig:take(Midnight.Offer, bytes, uint256, address, address, address, bytes).selector } {
@@ -164,13 +145,11 @@ rule fullyConsumedAssetsOfferOnlyAllowsZeroCountedAssets(env e, Midnight.Offer o
     uint256 sellerAssets;
     buyerAssets, sellerAssets = take(e, offer, ratifierData, units, taker, receiver, takerCallback, takerCallbackData);
 
-    // If take does not revert, the assets that count towards maxAssets have to be zero.
     assert offer.buy => buyerAssets == 0;
     assert !offer.buy => sellerAssets == 0;
 }
 
-// A fully-consumed offer in assets mode only allows takes of units that are worth less than one asset at the offer price.
-// For a sell offer, the assets are rounded up, thus the units or the offer price have to be zero.
+// A fully-consumed offer in assets mode only allows takes of units that are worth less than one asset at the offer price, and worth zero for a sell offer.
 // This rule has no counterpart in units mode: there, fullyConsumedOfferRevertsOnNonTrivialTake already shows that the units are zero.
 rule fullyConsumedAssetsOfferOnlyAllowsUnitsWorthLessThanOneAsset(env e, Midnight.Offer offer, bytes ratifierData, uint256 units, address taker, address receiver, address takerCallback, bytes takerCallbackData) {
     require offer.maxUnits == 0;
