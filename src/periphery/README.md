@@ -55,7 +55,7 @@ Verifiers should check `isReceivableToken(token)` on the expected factory and th
 
 Receives payments at a fixed address. The owner is set at creation and can transfer ownership or change the beneficiary without changing where payments are sent.
 The owner can permanently allow an account to receive any current or future token from this queue. Transferring ownership leaves existing entries in place.
-Anyone can relay queue-bound signed settlement reports in nonce order.
+Anyone can call `submitReport` to relay a queue-bound signed report in nonce order.
 Negative amounts carry forward as a deficit; any remaining positive amount becomes the borrow power of a new token.
 The queue deploys and initializes the token with its borrow power and nonce in the same transaction, then registers it with the factory.
 The token address can be computed offchain before deployment using CREATE2 with the queue as deployer, the nonce as salt, and the hash of the token creation bytecode used by that queue.

@@ -17,7 +17,7 @@ import {IReceivableToken} from "./interfaces/IReceivableToken.sol";
 /// redeemable for one unit of the asset as long as this contract holds it.
 ///
 /// REPORT
-/// @dev The queue verifies the signed settlement report and fixes this token's borrow power after deducting any
+/// @dev The queue verifies the signed report and fixes this token's borrow power after deducting any
 /// carried deficit. Only the queue's current beneficiary can mint, up to that borrow power. They can mint and redeem
 /// to collect the portion they did not use as collateral.
 ///

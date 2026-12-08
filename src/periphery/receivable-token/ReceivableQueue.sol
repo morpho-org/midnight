@@ -6,15 +6,10 @@ import {SafeTransferLib} from "../../libraries/SafeTransferLib.sol";
 import {UtilsLib} from "../../libraries/UtilsLib.sol";
 import {ReceivableToken} from "./ReceivableToken.sol";
 import {IERC20} from "./interfaces/IERC20.sol";
-import {
-    IReceivableQueue,
-    Signature,
-    SETTLEMENT_TYPEHASH,
-    EIP712_DOMAIN_TYPEHASH
-} from "./interfaces/IReceivableQueue.sol";
+import {IReceivableQueue, Signature, REPORT_TYPEHASH, EIP712_DOMAIN_TYPEHASH} from "./interfaces/IReceivableQueue.sol";
 import {IReceivableQueueFactory} from "./interfaces/IReceivableQueueFactory.sol";
 
-/// @dev Applies a beneficiary's signed settlements in nonce order and routes payments to the oldest unpaid token first.
+/// @dev Applies signed reports in nonce order and routes payments to the oldest unpaid token first.
 /// @dev If block.chainid changes (hard fork), the EIP-712 domain separator changes and previously signed reports are no longer valid.
 contract ReceivableQueue is IReceivableQueue {
     address public immutable factory;
@@ -74,13 +69,10 @@ contract ReceivableQueue is IReceivableQueue {
     }
 
     /// @dev Anyone can relay a signed report. Negative amounts reduce the capacity of future tokens, not existing ones.
-    function pushSettlement(uint256 nonce, int256 amount, Signature calldata signature)
-        external
-        returns (address token)
-    {
+    function submitReport(uint256 nonce, int256 amount, Signature calldata signature) external returns (address token) {
         require(nonce == nextNonce++, InvalidNonce());
 
-        bytes32 hashStruct = keccak256(abi.encode(SETTLEMENT_TYPEHASH, nonce, amount));
+        bytes32 hashStruct = keccak256(abi.encode(REPORT_TYPEHASH, nonce, amount));
         bytes32 domainSeparator = keccak256(abi.encode(EIP712_DOMAIN_TYPEHASH, block.chainid, address(this)));
         bytes32 digest = keccak256(bytes.concat("\x19\x01", domainSeparator, hashStruct));
         // forge-lint: disable-next-item(ecrecover) malleability is ok thanks to the nonce.
@@ -106,7 +98,7 @@ contract ReceivableQueue is IReceivableQueue {
             }
         }
 
-        emit PushSettlement(nonce, amount, token, capacity, deficit, msg.sender);
+        emit SubmitReport(nonce, amount, token, capacity, deficit, msg.sender);
     }
 
     /// @dev Routes assets held by the queue. Any credit left after paying all tokens stays for future settlements.

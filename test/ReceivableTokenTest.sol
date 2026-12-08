@@ -14,7 +14,7 @@ import {IReceivableQueueFactory} from "../src/periphery/receivable-token/interfa
 import {
     IReceivableQueue,
     Signature,
-    SETTLEMENT_TYPEHASH,
+    REPORT_TYPEHASH,
     EIP712_DOMAIN_TYPEHASH
 } from "../src/periphery/receivable-token/interfaces/IReceivableQueue.sol";
 import {IReceivableToken} from "../src/periphery/receivable-token/interfaces/IReceivableToken.sol";
@@ -57,8 +57,8 @@ contract ReceivableTokenTest is BaseTest {
         IReceivableQueue otherQueue = IReceivableQueue(
             factory.createQueue(owner, otherBeneficiary, address(loanToken), signer, "Receivable B", "rB")
         );
-        token = IReceivableToken(_push(queue, 1_000e18));
-        otherToken = IReceivableToken(_push(otherQueue, 500e18));
+        token = IReceivableToken(_submitReport(queue, 1_000e18));
+        otherToken = IReceivableToken(_submitReport(otherQueue, 500e18));
         vm.prank(owner);
         queue.whitelist(lender);
 
@@ -70,13 +70,13 @@ contract ReceivableTokenTest is BaseTest {
 
     /// HELPERS ///
 
-    function _push(IReceivableQueue target, int256 amount) internal returns (address) {
+    function _submitReport(IReceivableQueue target, int256 amount) internal returns (address) {
         uint256 nonce = target.nextNonce();
-        return target.pushSettlement(nonce, amount, _sign(target, nonce, amount));
+        return target.submitReport(nonce, amount, _sign(target, nonce, amount));
     }
 
     function _sign(IReceivableQueue target, uint256 nonce, int256 amount) internal view returns (Signature memory) {
-        bytes32 structHash = keccak256(abi.encode(SETTLEMENT_TYPEHASH, nonce, amount));
+        bytes32 structHash = keccak256(abi.encode(REPORT_TYPEHASH, nonce, amount));
         bytes32 domainSeparator = keccak256(abi.encode(EIP712_DOMAIN_TYPEHASH, block.chainid, address(target)));
         bytes32 digest = keccak256(bytes.concat("\x19\x01", domainSeparator, structHash));
         (uint8 v, bytes32 r, bytes32 s) = vm.sign(signerKey, digest);
@@ -195,13 +195,13 @@ contract ReceivableTokenTest is BaseTest {
         emit IReceivableToken.Constructor(address(queue), address(midnight), address(loanToken), 6);
         vm.expectEmit(predicted);
         emit IReceivableToken.Initialize(BORROW_POWER, 1, "Receivable A #1", "rA #1");
-        IReceivableToken created = IReceivableToken(_push(queue, 1_000e18));
+        IReceivableToken created = IReceivableToken(_submitReport(queue, 1_000e18));
         assertEq(created.decimals(), 6, "decimals");
 
         vm.clearMockedCalls();
         Signature memory sig = _sign(queue, 2, 1_000e18);
         vm.expectRevert();
-        queue.pushSettlement(2, 1_000e18, sig);
+        queue.submitReport(2, 1_000e18, sig);
         assertEq(queue.nextNonce(), 2, "nonce unchanged");
     }
 
@@ -211,7 +211,7 @@ contract ReceivableTokenTest is BaseTest {
         assertEq(predicted.code.length, 0, "not deployed");
         market.collateralParams[0].token = predicted;
         assertEq(midnight.touchMarket(market), toId(market), "market id");
-        assertEq(_push(queue, 1_000e18), predicted, "market collateral");
+        assertEq(_submitReport(queue, 1_000e18), predicted, "market collateral");
     }
 
     /// MINT ///
@@ -364,7 +364,7 @@ contract ReceivableTokenTest is BaseTest {
         queue.whitelist(stranger);
         assertTrue(queue.isWhitelisted(stranger), "whitelisted on queue");
         assertTrue(token.isWhitelisted(stranger), "whitelisted");
-        assertTrue(IReceivableToken(_push(queue, 1)).isWhitelisted(stranger), "future token whitelisted");
+        assertTrue(IReceivableToken(_submitReport(queue, 1)).isWhitelisted(stranger), "future token whitelisted");
         assertFalse(otherToken.isWhitelisted(stranger), "other queue not whitelisted");
         assertEq(token.balanceOf(stranger), 0, "balance");
         assertEq(token.totalSupply(), 0, "supply");
@@ -399,7 +399,9 @@ contract ReceivableTokenTest is BaseTest {
         _mint(1);
         assertTrue(token.isWhitelisted(beneficiary), "whitelisted");
         assertFalse(queue.isWhitelisted(beneficiary), "mint does not whitelist on queue");
-        assertFalse(IReceivableToken(_push(queue, 1)).isWhitelisted(beneficiary), "mint only whitelists on that token");
+        assertFalse(
+            IReceivableToken(_submitReport(queue, 1)).isWhitelisted(beneficiary), "mint only whitelists on that token"
+        );
 
         // A second mint does not emit Whitelist again.
         vm.recordLogs();

@@ -11,7 +11,7 @@ import {IReceivableQueueFactory} from "../src/periphery/receivable-token/interfa
 import {IReceivableToken} from "../src/periphery/receivable-token/interfaces/IReceivableToken.sol";
 
 contract ReceivableQueueTest is Test {
-    bytes32 internal constant SETTLEMENT_TYPEHASH = keccak256("Settlement(uint256 nonce,int256 amount)");
+    bytes32 internal constant REPORT_TYPEHASH = keccak256("Report(uint256 nonce,int256 amount)");
     bytes32 internal constant EIP712_DOMAIN_TYPEHASH =
         keccak256("EIP712Domain(uint256 chainId,address verifyingContract)");
 
@@ -43,7 +43,7 @@ contract ReceivableQueueTest is Test {
         pure
         returns (Signature memory)
     {
-        bytes32 structHash = keccak256(abi.encode(SETTLEMENT_TYPEHASH, nonce, amount));
+        bytes32 structHash = keccak256(abi.encode(REPORT_TYPEHASH, nonce, amount));
         bytes32 separator = keccak256(abi.encode(EIP712_DOMAIN_TYPEHASH, chainId, verifyingQueue));
         (uint8 v, bytes32 r, bytes32 s) = vm.sign(key, keccak256(bytes.concat("\x19\x01", separator, structHash)));
         return Signature({v: v, r: r, s: s});
@@ -53,9 +53,9 @@ contract ReceivableQueueTest is Test {
         return _sign(signerKey, address(queue), block.chainid, nonce, amount);
     }
 
-    function _push(int256 amount) internal returns (address) {
+    function _submitReport(int256 amount) internal returns (address) {
         uint256 nonce = queue.nextNonce();
-        return queue.pushSettlement(nonce, amount, _signature(nonce, amount));
+        return queue.submitReport(nonce, amount, _signature(nonce, amount));
     }
 
     function _pay(uint256 amount) internal {
@@ -135,20 +135,20 @@ contract ReceivableQueueTest is Test {
         vm.expectRevert(IReceivableQueueFactory.NotQueue.selector);
         factory.registerToken(predicted);
 
-        assertEq(_push(100), predicted);
+        assertEq(_submitReport(100), predicted);
         assertTrue(factory.isReceivableToken(predicted));
         assertFalse(factory.isReceivableToken(address(queue)));
     }
 
-    function testPushSettlementByStranger() public {
+    function testSubmitReportByStranger() public {
         address predicted = predictReceivableTokenAddress(address(queue), 0);
         Signature memory sig = _signature(0, 100);
         assertEq(predicted.code.length, 0);
 
         vm.expectEmit(address(queue));
-        emit IReceivableQueue.PushSettlement(0, 100, predicted, 100, 0, stranger);
+        emit IReceivableQueue.SubmitReport(0, 100, predicted, 100, 0, stranger);
         vm.prank(stranger);
-        address created = queue.pushSettlement(0, 100, sig);
+        address created = queue.submitReport(0, 100, sig);
         assertEq(created, predicted);
         assertEq(queue.nextNonce(), 1);
         assertEq(queue.length(), 1);
@@ -157,82 +157,82 @@ contract ReceivableQueueTest is Test {
         assertEq(queue.paid(created), 0);
     }
 
-    function testPushSettlementInvalidSignature() public {
+    function testSubmitReportInvalidSignature() public {
         Signature memory sig = _signature(0, 100);
         Signature memory wrongKey = _sign(uint256(1), address(queue), block.chainid, 0, 100);
         vm.expectRevert(IReceivableQueue.InvalidSignature.selector);
-        queue.pushSettlement(0, 100, wrongKey);
+        queue.submitReport(0, 100, wrongKey);
 
         Signature memory invalidV = Signature({v: 0, r: sig.r, s: sig.s});
         vm.expectRevert(IReceivableQueue.InvalidSignature.selector);
-        queue.pushSettlement(0, 100, invalidV);
+        queue.submitReport(0, 100, invalidV);
 
         vm.expectRevert(IReceivableQueue.InvalidSignature.selector);
-        queue.pushSettlement(0, -100, sig);
+        queue.submitReport(0, -100, sig);
 
         IReceivableQueue otherQueue =
             IReceivableQueue(factory.createQueue(owner, stranger, address(asset), signer, "Receivable", "R"));
         vm.expectRevert(IReceivableQueue.InvalidSignature.selector);
-        otherQueue.pushSettlement(0, 100, sig);
+        otherQueue.submitReport(0, 100, sig);
         assertEq(otherQueue.nextNonce(), 0);
 
         Signature memory wrongChain = _sign(signerKey, address(queue), block.chainid + 1, 0, 100);
         vm.expectRevert(IReceivableQueue.InvalidSignature.selector);
-        queue.pushSettlement(0, 100, wrongChain);
+        queue.submitReport(0, 100, wrongChain);
         assertEq(queue.nextNonce(), 0);
     }
 
-    function testPushSettlementOutOfOrderSkippedAndReplayedNonces() public {
+    function testSubmitReportOutOfOrderSkippedAndReplayedNonces() public {
         Signature memory first = _signature(0, 100);
         Signature memory second = _signature(1, 200);
         Signature memory skipped = _signature(3, 300);
         vm.expectRevert(IReceivableQueue.InvalidNonce.selector);
-        queue.pushSettlement(1, 200, second);
+        queue.submitReport(1, 200, second);
 
-        queue.pushSettlement(0, 100, first);
+        queue.submitReport(0, 100, first);
         vm.expectRevert(IReceivableQueue.InvalidNonce.selector);
-        queue.pushSettlement(0, 100, first);
+        queue.submitReport(0, 100, first);
         vm.expectRevert(IReceivableQueue.InvalidNonce.selector);
-        queue.pushSettlement(3, 300, skipped);
+        queue.submitReport(3, 300, skipped);
         assertEq(queue.nextNonce(), 1);
 
-        queue.pushSettlement(1, 200, second);
+        queue.submitReport(1, 200, second);
         assertEq(queue.nextNonce(), 2);
     }
 
-    function testPushSettlementWithoutToken() public {
+    function testSubmitReportWithoutToken() public {
         vm.expectEmit(address(queue));
-        emit IReceivableQueue.PushSettlement(0, -100, address(0), 0, 100, address(this));
-        assertEq(_push(-100), address(0));
+        emit IReceivableQueue.SubmitReport(0, -100, address(0), 0, 100, address(this));
+        assertEq(_submitReport(-100), address(0));
         assertEq(queue.deficit(), 100);
         assertEq(queue.nextNonce(), 1);
 
-        assertEq(_push(0), address(0));
+        assertEq(_submitReport(0), address(0));
         assertEq(queue.deficit(), 100);
         assertEq(queue.nextNonce(), 2);
 
-        assertEq(_push(40), address(0));
+        assertEq(_submitReport(40), address(0));
         assertEq(queue.deficit(), 60);
-        assertEq(_push(60), address(0));
+        assertEq(_submitReport(60), address(0));
         assertEq(queue.deficit(), 0);
         assertEq(queue.length(), 0);
         assertEq(queue.nextNonce(), 4);
     }
 
-    function testPushSettlementRejectsMinimumAmount() public {
+    function testSubmitReportRejectsMinimumAmount() public {
         Signature memory sig = _signature(0, type(int256).min);
         vm.expectRevert(IReceivableQueue.InvalidAmount.selector);
-        queue.pushSettlement(0, type(int256).min, sig);
+        queue.submitReport(0, type(int256).min, sig);
         assertEq(queue.deficit(), 0);
         assertEq(queue.nextNonce(), 0);
     }
 
     function testSettlementDeficitAndFifoWorkedExample() public {
-        address first = _push(100);
+        address first = _submitReport(100);
         assertEq(queue.borrowPower(first), 100);
-        address second = _push(150);
+        address second = _submitReport(150);
         assertEq(queue.borrowPower(second), 150);
-        assertEq(_push(-50), address(0));
+        assertEq(_submitReport(-50), address(0));
         assertEq(queue.deficit(), 50);
 
         _pay(200);
@@ -249,7 +249,7 @@ contract ReceivableQueueTest is Test {
         assertEq(queue.paid(first), 100);
         assertEq(queue.paid(second), 100);
 
-        address third = _push(100);
+        address third = _submitReport(100);
         assertEq(queue.borrowPower(third), 50);
         assertEq(queue.deficit(), 0);
         assertEq(queue.tokenAt(2), third);
@@ -270,8 +270,8 @@ contract ReceivableQueueTest is Test {
         assertEq(queue.distribute(10), 0, "no settlement");
         assertEq(asset.balanceOf(address(queue)), 350);
 
-        address first = _push(100);
-        address second = _push(100);
+        address first = _submitReport(100);
+        address second = _submitReport(100);
         assertEq(queue.distribute(0), 0, "zero bound");
         assertEq(queue.distribute(1), 100, "one token");
         assertEq(queue.paid(first), 100);
@@ -281,7 +281,7 @@ contract ReceivableQueueTest is Test {
         assertEq(queue.paid(second), 100);
         assertEq(queue.distribute(10), 0, "all existing tokens are paid");
 
-        address third = _push(200);
+        address third = _submitReport(200);
         assertEq(queue.distribute(10), 150, "retained credit");
         assertEq(queue.paid(third), 150);
         assertEq(queue.head(), 2);
@@ -298,7 +298,7 @@ contract ReceivableQueueTest is Test {
         uint256 assetsReceived;
         for (uint256 i; i < amounts.length; ++i) {
             signedTotal += amounts[i];
-            address token = _push(amounts[i]);
+            address token = _submitReport(amounts[i]);
             if (token != address(0)) {
                 uint256 capacity = queue.borrowPower(token);
                 assertEq(token, predictReceivableTokenAddress(address(queue), i));
