@@ -16,12 +16,10 @@ interface IReceivableQueue {
     error InvalidSignature();
     error InvalidAmount();
     error NotOwner();
-    error NotWhitelister();
 
     // forgefmt: disable-start
     event SetOwner(address indexed newOwner, address indexed caller);
     event SetAcquirer(address indexed newAcquirer, address indexed caller);
-    event SetWhitelister(address indexed newWhitelister, address indexed caller);
     event Whitelist(address indexed account, address indexed caller);
     event PushSettlement(uint256 indexed nonce, int256 amount, address indexed token, uint256 borrowPower, uint256 deficit, address caller);
     event Distribute(address indexed token, uint256 amount, address indexed caller);
@@ -34,7 +32,6 @@ interface IReceivableQueue {
     function owner() external view returns (address);
     function acquirer() external view returns (address);
     function signer() external view returns (address);
-    function whitelister() external view returns (address);
     function isWhitelisted(address account) external view returns (bool);
     function name() external view returns (string memory);
     function symbol() external view returns (string memory);
@@ -48,7 +45,6 @@ interface IReceivableQueue {
     function nextNonce() external view returns (uint256);
     function setOwner(address newOwner) external;
     function setAcquirer(address newAcquirer) external;
-    function setWhitelister(address newWhitelister) external;
     function whitelist(address account) external;
     function pushSettlement(uint256 nonce, int256 amount, Signature calldata signature) external returns (address token);
     function distribute(uint256 maxTokens) external returns (uint256 distributed);

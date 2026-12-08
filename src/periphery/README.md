@@ -53,8 +53,8 @@ Verifiers should check `isReceivableToken(token)` on the expected factory and th
 
 ### `ReceivableQueue`
 
-Receives payments at a fixed address. The owner is set at creation and can transfer ownership or change the acquirer or whitelister without changing where payments are sent.
-The current whitelister can permanently allow an account to receive any current or future token from this queue. Changing the whitelister leaves existing entries in place.
+Receives payments at a fixed address. The owner is set at creation and can transfer ownership or change the acquirer without changing where payments are sent.
+The owner can permanently allow an account to receive any current or future token from this queue. Transferring ownership leaves existing entries in place.
 Anyone can relay queue-bound signed settlement reports in nonce order.
 Negative amounts carry forward as a deficit; any remaining positive amount becomes the borrow power of a new token.
 The queue deploys and initializes the token with its borrow power and nonce in the same transaction, then registers it with the factory.

@@ -7,7 +7,7 @@ interface IReceivableQueueFactory {
 
     // forgefmt: disable-start
     event Constructor(address indexed midnight, address indexed caller);
-    event CreateQueue(address indexed queue, address owner, address indexed acquirer, address indexed asset, address signer, address whitelister, string name, string symbol, address caller);
+    event CreateQueue(address indexed queue, address owner, address indexed acquirer, address indexed asset, address signer, string name, string symbol, address caller);
     // forgefmt: disable-end
 
     function midnight() external view returns (address);
@@ -18,7 +18,6 @@ interface IReceivableQueueFactory {
         address acquirer,
         address asset,
         address signer,
-        address whitelister,
         string memory name,
         string memory symbol
     ) external returns (address queue);

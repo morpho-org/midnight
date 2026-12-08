@@ -22,16 +22,13 @@ contract ReceivableQueueFactory is IReceivableQueueFactory {
         address acquirer,
         address asset,
         address signer,
-        address whitelister,
         string memory name,
         string memory symbol
     ) external returns (address queue) {
-        bytes32 salt = keccak256(abi.encode(owner, acquirer, asset, signer, whitelister, name, symbol));
-        queue = address(
-            new ReceivableQueue{salt: salt}(midnight, owner, acquirer, asset, signer, whitelister, name, symbol)
-        );
+        bytes32 salt = keccak256(abi.encode(owner, acquirer, asset, signer, name, symbol));
+        queue = address(new ReceivableQueue{salt: salt}(midnight, owner, acquirer, asset, signer, name, symbol));
         isQueue[queue] = true;
-        emit CreateQueue(queue, owner, acquirer, asset, signer, whitelister, name, symbol, msg.sender);
+        emit CreateQueue(queue, owner, acquirer, asset, signer, name, symbol, msg.sender);
     }
 
     function registerToken(address token) external {

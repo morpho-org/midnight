@@ -19,7 +19,6 @@ contract ReceivableQueueTest is Test {
     address internal owner = makeAddr("owner");
     address internal acquirer = makeAddr("acquirer");
     address internal payer = makeAddr("payer");
-    address internal whitelister = makeAddr("whitelister");
     address internal stranger = makeAddr("stranger");
     address internal signer;
     uint256 internal signerKey;
@@ -35,9 +34,7 @@ contract ReceivableQueueTest is Test {
         vm.expectEmit();
         emit IReceivableQueueFactory.Constructor(midnight, address(this));
         factory = IReceivableQueueFactory(deployCode("ReceivableQueueFactory.sol", abi.encode(midnight)));
-        queue = IReceivableQueue(
-            factory.createQueue(owner, acquirer, address(asset), signer, whitelister, "Receivable", "R")
-        );
+        queue = IReceivableQueue(factory.createQueue(owner, acquirer, address(asset), signer, "Receivable", "R"));
         deal(address(asset), payer, type(uint128).max);
     }
 
@@ -69,10 +66,10 @@ contract ReceivableQueueTest is Test {
     function testCreateQueue() public {
         vm.expectEmit(false, true, true, true, address(factory));
         emit IReceivableQueueFactory.CreateQueue(
-            address(0), owner, stranger, address(asset), signer, whitelister, "Receivable", "R", payer
+            address(0), owner, stranger, address(asset), signer, "Receivable", "R", payer
         );
         vm.prank(payer);
-        address created = factory.createQueue(owner, stranger, address(asset), signer, whitelister, "Receivable", "R");
+        address created = factory.createQueue(owner, stranger, address(asset), signer, "Receivable", "R");
         assertNotEq(created, address(queue), "acquirer");
         assertTrue(factory.isQueue(created));
         assertEq(IReceivableQueue(created).factory(), address(factory));
@@ -114,24 +111,16 @@ contract ReceivableQueueTest is Test {
         assertEq(queue.acquirer(), stranger);
     }
 
-    function testSetWhitelister() public {
-        assertEq(queue.whitelister(), whitelister);
-        vm.prank(whitelister);
+    function testWhitelistAfterOwnershipTransfer() public {
+        vm.prank(owner);
         queue.whitelist(acquirer);
 
-        vm.prank(whitelister);
-        vm.expectRevert(IReceivableQueue.NotOwner.selector);
-        queue.setWhitelister(stranger);
-
-        vm.expectEmit(address(queue));
-        emit IReceivableQueue.SetWhitelister(stranger, owner);
         vm.prank(owner);
-        queue.setWhitelister(stranger);
-        assertEq(queue.whitelister(), stranger);
+        queue.setOwner(stranger);
         assertTrue(queue.isWhitelisted(acquirer));
 
-        vm.prank(whitelister);
-        vm.expectRevert(IReceivableQueue.NotWhitelister.selector);
+        vm.prank(owner);
+        vm.expectRevert(IReceivableQueue.NotOwner.selector);
         queue.whitelist(payer);
 
         vm.prank(stranger);
@@ -181,9 +170,8 @@ contract ReceivableQueueTest is Test {
         vm.expectRevert(IReceivableQueue.InvalidSignature.selector);
         queue.pushSettlement(0, -100, sig);
 
-        IReceivableQueue otherQueue = IReceivableQueue(
-            factory.createQueue(owner, stranger, address(asset), signer, whitelister, "Receivable", "R")
-        );
+        IReceivableQueue otherQueue =
+            IReceivableQueue(factory.createQueue(owner, stranger, address(asset), signer, "Receivable", "R"));
         vm.expectRevert(IReceivableQueue.InvalidSignature.selector);
         otherQueue.pushSettlement(0, 100, sig);
         assertEq(otherQueue.nextNonce(), 0);

@@ -52,15 +52,13 @@ contract ReceivableTokenTest is BaseTest {
         // Midnight's test tokens do not expose decimals.
         vm.mockCall(address(loanToken), abi.encodeWithSelector(IERC20.decimals.selector), abi.encode(uint8(18)));
         factory = IReceivableQueueFactory(deployCode("ReceivableQueueFactory.sol", abi.encode(address(midnight))));
-        queue = IReceivableQueue(
-            factory.createQueue(owner, acquirer, address(loanToken), signer, acquirer, "Receivable A", "rA")
-        );
+        queue = IReceivableQueue(factory.createQueue(owner, acquirer, address(loanToken), signer, "Receivable A", "rA"));
         IReceivableQueue otherQueue = IReceivableQueue(
-            factory.createQueue(owner, otherAcquirer, address(loanToken), signer, otherAcquirer, "Receivable B", "rB")
+            factory.createQueue(owner, otherAcquirer, address(loanToken), signer, "Receivable B", "rB")
         );
         token = IReceivableToken(_push(queue, 1_000e18));
         otherToken = IReceivableToken(_push(otherQueue, 500e18));
-        vm.prank(acquirer);
+        vm.prank(owner);
         queue.whitelist(lender);
 
         deal(address(loanToken), lender, 10 * BORROW_POWER);
@@ -122,7 +120,7 @@ contract ReceivableTokenTest is BaseTest {
     }
 
     function _whitelistLiquidator() internal {
-        vm.prank(acquirer);
+        vm.prank(owner);
         queue.whitelist(liquidator);
     }
 
@@ -169,10 +167,9 @@ contract ReceivableTokenTest is BaseTest {
         assertEq(token.symbol(), "rA #0", "symbol");
         assertTrue(address(token) != address(otherToken), "distinct");
         assertEq(IReceivableQueue(token.queue()).acquirer(), acquirer, "queue acquirer");
-        assertEq(IReceivableQueue(token.queue()).whitelister(), acquirer, "queue whitelister");
         assertEq(IReceivableQueue(token.queue()).signer(), signer, "queue signer");
         assertFalse(token.isWhitelisted(acquirer), "acquirer whitelisted on first mint");
-        assertTrue(token.isWhitelisted(lender), "lender whitelisted by whitelister");
+        assertTrue(token.isWhitelisted(lender), "lender whitelisted by owner");
         assertFalse(otherToken.isWhitelisted(acquirer), "acquirer has not minted on other token");
         assertEq(token.asset(), address(loanToken), "asset");
         assertEq(token.decimals(), 18, "decimals");
@@ -361,8 +358,8 @@ contract ReceivableTokenTest is BaseTest {
     function testWhitelistWithoutMinting() public {
         assertFalse(token.isWhitelisted(stranger), "not whitelisted");
         vm.expectEmit(address(queue));
-        emit IReceivableQueue.Whitelist(stranger, acquirer);
-        vm.prank(acquirer);
+        emit IReceivableQueue.Whitelist(stranger, owner);
+        vm.prank(owner);
         queue.whitelist(stranger);
         assertTrue(queue.isWhitelisted(stranger), "whitelisted on queue");
         assertTrue(token.isWhitelisted(stranger), "whitelisted");
@@ -373,9 +370,9 @@ contract ReceivableTokenTest is BaseTest {
         assertEq(token.minted(), 0, "minted");
     }
 
-    function testWhitelistOnlyWhitelister() public {
-        vm.prank(stranger);
-        vm.expectRevert(IReceivableQueue.NotWhitelister.selector);
+    function testWhitelistOnlyOwner() public {
+        vm.prank(acquirer);
+        vm.expectRevert(IReceivableQueue.NotOwner.selector);
         queue.whitelist(stranger);
         assertFalse(token.isWhitelisted(stranger), "stranger not whitelisted");
     }
@@ -384,8 +381,8 @@ contract ReceivableTokenTest is BaseTest {
         _mint(1);
         assertTrue(token.isWhitelisted(lender), "already whitelisted");
         vm.expectEmit(address(queue));
-        emit IReceivableQueue.Whitelist(lender, acquirer);
-        vm.prank(acquirer);
+        emit IReceivableQueue.Whitelist(lender, owner);
+        vm.prank(owner);
         queue.whitelist(lender);
 
         assertTrue(token.isWhitelisted(lender), "still whitelisted");
@@ -413,7 +410,7 @@ contract ReceivableTokenTest is BaseTest {
     }
 
     function testMintDoesNotEmitWhitelistForExplicitlyWhitelistedAccount() public {
-        vm.prank(acquirer);
+        vm.prank(owner);
         queue.whitelist(acquirer);
         assertTrue(token.isWhitelisted(acquirer), "already whitelisted");
         vm.recordLogs();
