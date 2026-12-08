@@ -13,12 +13,12 @@ import {IReceivableToken} from "./interfaces/IReceivableToken.sol";
 /// @dev Claims on the receipts paid to this contract, meant to be used as collateral on Midnight.
 ///
 /// RECEIPTS
-/// @dev The payer sends receipts to the acquirer's queue, which funds tokens in settlement nonce order. Each token is
+/// @dev The payer sends receipts to the beneficiary's queue, which funds tokens in settlement nonce order. Each token is
 /// redeemable for one unit of the asset as long as this contract holds it.
 ///
 /// REPORT
 /// @dev The queue verifies the signed settlement report and fixes this token's borrow power after deducting any
-/// carried deficit. Only the queue's current acquirer can mint, up to that borrow power. They can mint and redeem
+/// carried deficit. Only the queue's current beneficiary can mint, up to that borrow power. They can mint and redeem
 /// to collect the portion they did not use as collateral.
 ///
 /// REDEMPTIONS
@@ -27,7 +27,7 @@ import {IReceivableToken} from "./interfaces/IReceivableToken.sol";
 ///
 /// HOLDERS
 /// @dev Midnight and this contract are always whitelisted. The queue's whitelist applies to all its tokens.
-/// Minting as the acquirer also whitelists the minter on this token. Whitelisting is permanent.
+/// Minting as the beneficiary also whitelists the minter on this token. Whitelisting is permanent.
 /// @dev Only whitelisted accounts can receive tokens. Zero-value transfers to any account succeed, so a liquidation
 /// that only realizes bad debt works with any receiver.
 /// @dev Midnight, set by the factory, is always whitelisted, so nothing can freeze the tokens supplied as
@@ -47,7 +47,7 @@ import {IReceivableToken} from "./interfaces/IReceivableToken.sol";
 /// accounts can receive seized tokens.
 ///
 /// USAGE
-/// @dev The acquirer mints tokens and can sell them, or supply them as collateral on any Midnight market
+/// @dev The beneficiary mints tokens and can sell them, or supply them as collateral on any Midnight market
 /// that lists them and sell debt against them. Borrowers can repay directly with loan tokens or through this
 /// contract's repay callback once the receipts are in. Liquidators can liquidate undercollateralized positions,
 /// or positions with debt after maturity, subject to Midnight's liquidation lock and the market's liquidator gate.
@@ -58,7 +58,7 @@ import {IReceivableToken} from "./interfaces/IReceivableToken.sol";
 /// @dev A partial repayment reverts if withdrawing the redeemed collateral leaves the position unhealthy.
 ///
 /// TRUST
-/// @dev Holders trust the queue's owner to designate the acquirer and whitelist other holders, the signer to report
+/// @dev Holders trust the queue's owner to designate the beneficiary and whitelist other holders, the signer to report
 /// settlements, and the payer to pay settlements. First check
 /// `isReceivableToken(token)` on the expected factory, then verify that `IReceivableQueue(token.queue()).signer()`
 /// is the expected signer.
@@ -77,7 +77,7 @@ contract ReceivableToken is IReceivableToken {
     uint256 public totalSupply;
     mapping(address account => uint256) public balanceOf;
     mapping(address owner => mapping(address spender => uint256)) public allowance;
-    /// @dev Total tokens ever minted, including before any acquirer change.
+    /// @dev Total tokens ever minted, including before any beneficiary change.
     uint256 public minted;
 
     /// CONSTRUCTOR ///
@@ -105,12 +105,12 @@ contract ReceivableToken is IReceivableToken {
 
     /// MINTER FUNCTIONS ///
 
-    /// @dev Mints `amount` tokens to the current acquirer, within the fixed borrow power, and whitelists the caller.
+    /// @dev Mints `amount` tokens to the current beneficiary, within the fixed borrow power, and whitelists the caller.
     function mint(uint256 amount) external {
         _mint(amount);
     }
 
-    /// @dev Mints `amount` tokens to the current acquirer and redeems them for assets sent to `receiver`.
+    /// @dev Mints `amount` tokens to the current beneficiary and redeems them for assets sent to `receiver`.
     function mintAndRedeem(uint256 amount, address receiver) external {
         _mint(amount);
         _redeem(amount, receiver);
@@ -218,7 +218,7 @@ contract ReceivableToken is IReceivableToken {
     /// HELPERS ///
 
     function _mint(uint256 amount) internal {
-        require(msg.sender == IReceivableQueue(queue).acquirer(), NotAcquirer());
+        require(msg.sender == IReceivableQueue(queue).beneficiary(), NotBeneficiary());
         require(amount <= borrowPower - minted, ExceedsReceivables());
         minted += amount;
 

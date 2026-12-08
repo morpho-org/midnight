@@ -14,7 +14,7 @@ import {
 } from "./interfaces/IReceivableQueue.sol";
 import {IReceivableQueueFactory} from "./interfaces/IReceivableQueueFactory.sol";
 
-/// @dev Applies an acquirer's signed settlements in nonce order and routes payments to the oldest unpaid token first.
+/// @dev Applies a beneficiary's signed settlements in nonce order and routes payments to the oldest unpaid token first.
 /// @dev If block.chainid changes (hard fork), the EIP-712 domain separator changes and previously signed reports are no longer valid.
 contract ReceivableQueue is IReceivableQueue {
     address public immutable factory;
@@ -22,7 +22,7 @@ contract ReceivableQueue is IReceivableQueue {
     address public immutable asset;
     address public immutable signer;
     address public owner;
-    address public acquirer;
+    address public beneficiary;
     string public name;
     string public symbol;
     mapping(address account => bool) public isWhitelisted;
@@ -37,7 +37,7 @@ contract ReceivableQueue is IReceivableQueue {
     constructor(
         address _midnight,
         address _owner,
-        address _acquirer,
+        address _beneficiary,
         address _asset,
         address _signer,
         string memory _name,
@@ -46,7 +46,7 @@ contract ReceivableQueue is IReceivableQueue {
         factory = msg.sender;
         midnight = _midnight;
         owner = _owner;
-        acquirer = _acquirer;
+        beneficiary = _beneficiary;
         asset = _asset;
         signer = _signer;
         name = _name;
@@ -60,10 +60,10 @@ contract ReceivableQueue is IReceivableQueue {
     }
 
     /// @dev Changes who can mint the remaining capacity of this queue's tokens.
-    function setAcquirer(address newAcquirer) external {
+    function setBeneficiary(address newBeneficiary) external {
         require(msg.sender == owner, NotOwner());
-        acquirer = newAcquirer;
-        emit SetAcquirer(newAcquirer, msg.sender);
+        beneficiary = newBeneficiary;
+        emit SetBeneficiary(newBeneficiary, msg.sender);
     }
 
     /// @dev Permanently whitelists `account` on every token from this queue. Emits `Whitelist` on repeat calls.

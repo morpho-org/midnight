@@ -53,7 +53,7 @@ Verifiers should check `isReceivableToken(token)` on the expected factory and th
 
 ### `ReceivableQueue`
 
-Receives payments at a fixed address. The owner is set at creation and can transfer ownership or change the acquirer without changing where payments are sent.
+Receives payments at a fixed address. The owner is set at creation and can transfer ownership or change the beneficiary without changing where payments are sent.
 The owner can permanently allow an account to receive any current or future token from this queue. Transferring ownership leaves existing entries in place.
 Anyone can relay queue-bound signed settlement reports in nonce order.
 Negative amounts carry forward as a deficit; any remaining positive amount becomes the borrow power of a new token.
@@ -64,10 +64,10 @@ Anyone can route the queue's balance to tokens oldest first. Excess payments sta
 ### `ReceivableToken`
 
 An ERC-20 claim on a settlement that can be used as Midnight collateral.
-Only the queue's current acquirer can mint, up to the token's remaining borrow power, including on tokens created before an acquirer change.
-The acquirer can use `mintAndRedeem` to collect funds they did not borrow against. Changing the acquirer does not move existing balances or remove whitelisting.
+Only the queue's current beneficiary can mint, up to the token's remaining borrow power, including on tokens created before a beneficiary change.
+The beneficiary can use `mintAndRedeem` to collect funds they did not borrow against. Changing the beneficiary does not move existing balances or remove whitelisting.
 Only whitelisted accounts can receive nonzero transfers. Tokens redeem one for one, first come, first served while funded.
-Midnight and the token itself are always whitelisted. Minting whitelists the acquirer on that token only, unless the queue already allows the account.
+Midnight and the token itself are always whitelisted. Minting whitelists the beneficiary on that token only, unless the queue already allows the account.
 On markets whose loan token is the asset, the token can redeem collateral during repayment or liquidation.
 
 ## Libraries

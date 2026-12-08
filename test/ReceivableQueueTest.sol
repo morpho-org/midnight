@@ -17,7 +17,7 @@ contract ReceivableQueueTest is Test {
 
     address internal midnight = makeAddr("midnight");
     address internal owner = makeAddr("owner");
-    address internal acquirer = makeAddr("acquirer");
+    address internal beneficiary = makeAddr("beneficiary");
     address internal payer = makeAddr("payer");
     address internal stranger = makeAddr("stranger");
     address internal signer;
@@ -34,7 +34,7 @@ contract ReceivableQueueTest is Test {
         vm.expectEmit();
         emit IReceivableQueueFactory.Constructor(midnight, address(this));
         factory = IReceivableQueueFactory(deployCode("ReceivableQueueFactory.sol", abi.encode(midnight)));
-        queue = IReceivableQueue(factory.createQueue(owner, acquirer, address(asset), signer, "Receivable", "R"));
+        queue = IReceivableQueue(factory.createQueue(owner, beneficiary, address(asset), signer, "Receivable", "R"));
         deal(address(asset), payer, type(uint128).max);
     }
 
@@ -70,16 +70,16 @@ contract ReceivableQueueTest is Test {
         );
         vm.prank(payer);
         address created = factory.createQueue(owner, stranger, address(asset), signer, "Receivable", "R");
-        assertNotEq(created, address(queue), "acquirer");
+        assertNotEq(created, address(queue), "beneficiary");
         assertTrue(factory.isQueue(created));
         assertEq(IReceivableQueue(created).factory(), address(factory));
         assertEq(IReceivableQueue(created).midnight(), midnight);
         assertEq(IReceivableQueue(created).owner(), owner);
-        assertEq(IReceivableQueue(created).acquirer(), stranger);
+        assertEq(IReceivableQueue(created).beneficiary(), stranger);
     }
 
     function testSetOwner() public {
-        vm.prank(acquirer);
+        vm.prank(beneficiary);
         vm.expectRevert(IReceivableQueue.NotOwner.selector);
         queue.setOwner(stranger);
 
@@ -88,36 +88,36 @@ contract ReceivableQueueTest is Test {
         vm.prank(owner);
         queue.setOwner(stranger);
         assertEq(queue.owner(), stranger);
-        assertEq(queue.acquirer(), acquirer);
+        assertEq(queue.beneficiary(), beneficiary);
 
         vm.prank(owner);
         vm.expectRevert(IReceivableQueue.NotOwner.selector);
-        queue.setAcquirer(payer);
+        queue.setBeneficiary(payer);
 
         vm.prank(stranger);
-        queue.setAcquirer(payer);
-        assertEq(queue.acquirer(), payer);
+        queue.setBeneficiary(payer);
+        assertEq(queue.beneficiary(), payer);
     }
 
-    function testSetAcquirer() public {
-        vm.prank(acquirer);
+    function testSetBeneficiary() public {
+        vm.prank(beneficiary);
         vm.expectRevert(IReceivableQueue.NotOwner.selector);
-        queue.setAcquirer(stranger);
+        queue.setBeneficiary(stranger);
 
         vm.expectEmit(address(queue));
-        emit IReceivableQueue.SetAcquirer(stranger, owner);
+        emit IReceivableQueue.SetBeneficiary(stranger, owner);
         vm.prank(owner);
-        queue.setAcquirer(stranger);
-        assertEq(queue.acquirer(), stranger);
+        queue.setBeneficiary(stranger);
+        assertEq(queue.beneficiary(), stranger);
     }
 
     function testWhitelistAfterOwnershipTransfer() public {
         vm.prank(owner);
-        queue.whitelist(acquirer);
+        queue.whitelist(beneficiary);
 
         vm.prank(owner);
         queue.setOwner(stranger);
-        assertTrue(queue.isWhitelisted(acquirer));
+        assertTrue(queue.isWhitelisted(beneficiary));
 
         vm.prank(owner);
         vm.expectRevert(IReceivableQueue.NotOwner.selector);
@@ -302,7 +302,7 @@ contract ReceivableQueueTest is Test {
             if (token != address(0)) {
                 uint256 capacity = queue.borrowPower(token);
                 assertEq(token, predictReceivableTokenAddress(address(queue), i));
-                vm.prank(acquirer);
+                vm.prank(beneficiary);
                 IReceivableToken(token).mint(uint256(payments[i]) % (capacity + 1));
             }
             _pay(payments[i]);

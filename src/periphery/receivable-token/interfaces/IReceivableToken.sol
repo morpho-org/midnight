@@ -13,7 +13,7 @@ interface IReceivableToken is IERC20, ILiquidateCallback, IRepayCallback {
     error InsufficientCash();
     error InvalidLiquidation();
     error InvalidRepayment();
-    error NotAcquirer();
+    error NotBeneficiary();
     error NotMidnight();
     error NotQueue();
     error NotWhitelisted();
