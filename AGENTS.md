@@ -18,6 +18,10 @@ Flag all issues, including those that were not introduced in this commit or pull
 - `.github/workflows/forge-old.yml` is a backup CI running an older, pinned forge version. Bugs in that forge version are expected: don't report or warn about them.
 - `CERTORAKEY` exposure in the Certora workflow is an accepted low-impact risk. Do not add dependency hardening solely to protect it; assess verification integrity and other credentials separately.
 
+### Accepted risks
+
+- `SOL-2026-8@2026-12-08` — midnight has no recursive structs and bumping solc changes audited bytecode.
+
 ## Regular CI check
 
 Pinned versions should not be updated unless certora-cli requires new versions or a pinned program has a bug that affects the CI. certora-cli can float.
