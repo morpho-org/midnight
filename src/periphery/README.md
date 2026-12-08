@@ -53,21 +53,21 @@ Verifiers should check `isReceivableToken(token)` on the expected factory and th
 
 ### `ReceivableQueue`
 
-Receives payments at a fixed address. The owner is set at creation and can transfer ownership or change the beneficiary without changing where payments are sent.
+Receives payments at a fixed address. The owner is set at creation and can transfer ownership without changing where payments are sent.
 The owner can permanently allow an account to receive any current or future token from this queue. Transferring ownership leaves existing entries in place.
-Anyone can call `submitReport` to relay a queue-bound signed report in nonce order.
+Anyone can call `submitReport` to relay a queue-bound signed report in nonce order. Each report carries a Merkle root of the accounts that can mint its token.
 Negative amounts carry forward as a deficit; any remaining positive amount becomes the borrow power of a new token.
-The queue deploys and initializes the token with its borrow power and nonce in the same transaction, then registers it with the factory.
+The queue deploys and initializes the token with its borrow power, nonce and root in the same transaction, then registers it with the factory.
 The token address can be computed offchain before deployment using CREATE2 with the queue as deployer, the nonce as salt, and the hash of the token creation bytecode used by that queue.
 Anyone can route the queue's balance to tokens oldest first. Excess payments stay in the queue for future settlements.
 
 ### `ReceivableToken`
 
 An ERC-20 claim on a settlement that can be used as Midnight collateral.
-Only the queue's current beneficiary can mint, up to the token's remaining borrow power, including on tokens created before a beneficiary change.
-The beneficiary can use `mintAndRedeem` to collect funds they did not borrow against. Changing the beneficiary does not move existing balances or remove whitelisting.
+Any account with a proof against the token's root can mint up to its reported amount, and all accounts together up to the borrow power, first come, first served.
+Minters can use `mintAndRedeem` to collect funds they did not borrow against.
 Only whitelisted accounts can receive nonzero transfers. Tokens redeem one for one, first come, first served while funded.
-Midnight and the token itself are always whitelisted. Minting whitelists the beneficiary on that token only, unless the queue already allows the account.
+Midnight and the token itself are always whitelisted. Minting whitelists the minter on that token only, unless the queue already allows the account.
 On markets whose loan token is the asset, the token can redeem collateral during repayment or liquidation.
 
 ## Libraries

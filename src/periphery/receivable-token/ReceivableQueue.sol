@@ -17,7 +17,6 @@ contract ReceivableQueue is IReceivableQueue {
     address public immutable asset;
     address public immutable signer;
     address public owner;
-    address public beneficiary;
     string public name;
     string public symbol;
     mapping(address account => bool) public isWhitelisted;
@@ -32,7 +31,6 @@ contract ReceivableQueue is IReceivableQueue {
     constructor(
         address _midnight,
         address _owner,
-        address _beneficiary,
         address _asset,
         address _signer,
         string memory _name,
@@ -41,7 +39,6 @@ contract ReceivableQueue is IReceivableQueue {
         factory = msg.sender;
         midnight = _midnight;
         owner = _owner;
-        beneficiary = _beneficiary;
         asset = _asset;
         signer = _signer;
         name = _name;
@@ -54,13 +51,6 @@ contract ReceivableQueue is IReceivableQueue {
         emit SetOwner(newOwner, msg.sender);
     }
 
-    /// @dev Changes who can mint the remaining capacity of this queue's tokens.
-    function setBeneficiary(address newBeneficiary) external {
-        require(msg.sender == owner, NotOwner());
-        beneficiary = newBeneficiary;
-        emit SetBeneficiary(newBeneficiary, msg.sender);
-    }
-
     /// @dev Permanently whitelists `account` on every token from this queue. Emits `Whitelist` on repeat calls.
     function whitelist(address account) external {
         require(msg.sender == owner, NotOwner());
@@ -69,10 +59,14 @@ contract ReceivableQueue is IReceivableQueue {
     }
 
     /// @dev Anyone can relay a signed report. Negative amounts reduce the capacity of future tokens, not existing ones.
-    function submitReport(uint256 nonce, int256 amount, Signature calldata signature) external returns (address token) {
+    /// @dev `root` commits to the accounts that can mint the report's token. It is ignored if no token is created.
+    function submitReport(uint256 nonce, int256 amount, bytes32 root, Signature calldata signature)
+        external
+        returns (address token)
+    {
         require(nonce == nextNonce++, InvalidNonce());
 
-        bytes32 hashStruct = keccak256(abi.encode(REPORT_TYPEHASH, nonce, amount));
+        bytes32 hashStruct = keccak256(abi.encode(REPORT_TYPEHASH, nonce, amount, root));
         bytes32 domainSeparator = keccak256(abi.encode(EIP712_DOMAIN_TYPEHASH, block.chainid, address(this)));
         bytes32 digest = keccak256(bytes.concat("\x19\x01", domainSeparator, hashStruct));
         // forge-lint: disable-next-item(ecrecover) malleability is ok thanks to the nonce.
@@ -92,13 +86,13 @@ contract ReceivableQueue is IReceivableQueue {
             capacity = positiveAmount - absorbed;
 
             if (capacity != 0) {
-                token = _createToken(nonce, capacity);
+                token = _createToken(nonce, capacity, root);
                 tokens.push(token);
                 borrowPower[token] = capacity;
             }
         }
 
-        emit SubmitReport(nonce, amount, token, capacity, deficit, msg.sender);
+        emit SubmitReport(nonce, amount, root, token, capacity, deficit, msg.sender);
     }
 
     /// @dev Routes assets held by the queue. Any credit left after paying all tokens stays for future settlements.
@@ -133,9 +127,9 @@ contract ReceivableQueue is IReceivableQueue {
         return tokens[index];
     }
 
-    function _createToken(uint256 nonce, uint256 capacity) internal returns (address token) {
+    function _createToken(uint256 nonce, uint256 capacity, bytes32 root) internal returns (address token) {
         ReceivableToken created = new ReceivableToken{salt: bytes32(nonce)}();
-        created.initialize(capacity, nonce);
+        created.initialize(capacity, nonce, root);
         token = address(created);
         IReceivableQueueFactory(factory).registerToken(token);
     }
