@@ -5,29 +5,33 @@ pragma solidity 0.8.34;
 import {CALLBACK_SUCCESS} from "../../libraries/ConstantsLib.sol";
 import {IMidnight, Market} from "../../interfaces/IMidnight.sol";
 import {SafeTransferLib} from "../../libraries/SafeTransferLib.sol";
+import {UtilsLib} from "../../libraries/UtilsLib.sol";
 import {ERC20Lib} from "../libraries/ERC20Lib.sol";
 import {IERC20} from "./interfaces/IERC20.sol";
-import {IReceivableQueue} from "./interfaces/IReceivableQueue.sol";
+import {IReceivableIssuer} from "./interfaces/IReceivableIssuer.sol";
 import {IReceivableToken} from "./interfaces/IReceivableToken.sol";
 
-/// @dev Claims on the receipts paid to this contract, meant to be used as collateral on Midnight.
+/// @dev Claims on a receivable that is paid to this contract in one settlement, meant to be used as collateral on
+/// Midnight.
 ///
-/// RECEIPTS
-/// @dev The payer sends receipts to the beneficiary's queue, which funds tokens in settlement nonce order. Each token is
-/// redeemable for one unit of the asset as long as this contract holds it.
+/// ISSUANCE
+/// @dev The issuer is the account that created the token through the factory. Until settlement, it sets how many
+/// tokens each account can mint. An account can mint within its allowance before or after settlement.
 ///
-/// REPORT
-/// @dev The queue verifies the signed report and fixes this token's borrow power after deducting any
-/// carried deficit. Only the queue's current beneficiary can mint, up to that borrow power. They can mint and redeem
-/// to collect the portion they did not use as collateral.
+/// SETTLEMENT
+/// @dev The settler sends the assets paid for the receivable to this contract, then calls `settle` once with their
+/// amount. The amount is only known at settlement: the receivable can pay less or more than one unit of the asset
+/// per token.
+/// @dev The settled assets are shared between the tokens minted and the mint allowances left at settlement, so an
+/// account that did not mint before settlement is paid like the others.
 ///
 /// REDEMPTIONS
-/// @dev Tokens redeem one for one, first come, first served: if the receipts fall short, the last holders to redeem
-/// bear the shortfall.
+/// @dev Once settled, every token redeems for the same share of the settled assets, rounded down. Nothing redeems
+/// before settlement. An account can use `mintAndRedeem` to collect the share of the allowance it did not mint.
 ///
 /// HOLDERS
-/// @dev Midnight and this contract are always whitelisted. The queue's whitelist applies to all its tokens.
-/// Minting as the beneficiary also whitelists the minter on this token. Whitelisting is permanent.
+/// @dev Midnight and this contract are always whitelisted. The issuer, which must implement `IReceivableIssuer`,
+/// whitelists the other accounts, including the ones it lets mint.
 /// @dev Only whitelisted accounts can receive tokens. Zero-value transfers to any account succeed, so a liquidation
 /// that only realizes bad debt works with any receiver.
 /// @dev Midnight, set by the factory, is always whitelisted, so nothing can freeze the tokens supplied as
@@ -37,95 +41,121 @@ import {IReceivableToken} from "./interfaces/IReceivableToken.sol";
 /// @dev Liquidators need no token whitelisting through this contract's liquidate callback; the market's liquidator
 /// gate still applies. A liquidator calls Midnight's
 /// liquidate with this contract as `receiver` and `callback`. Midnight transfers the seized tokens here, then calls
-/// onLiquidate, which burns them, approves Midnight for the repaid units and sends the rest of the seized amount, in
-/// assets, to the liquidator, who never holds the token.
-/// @dev With an oracle valuing the token at one unit of the asset, the repaid units never exceed the seized tokens,
-/// since the liquidation incentive is at least 1, so the liquidator needs no capital. The liquidation reverts if the
-/// repaid units exceed the seized tokens, which can happen once the oracle values the token above one unit of the
-/// asset, or if the contract does not hold enough cash.
+/// onLiquidate, which redeems them, approves Midnight for the repaid units and sends the rest of the redeemed assets
+/// to the liquidator, who never holds the token.
+/// @dev With an oracle valuing the token at most at what it redeems for, the repaid units never exceed the redeemed
+/// assets, since the liquidation incentive is at least 1, so the liquidator needs no capital. The liquidation
+/// reverts if the repaid units exceed the redeemed assets, which can happen once the oracle values the token above
+/// what it redeems for, or if the token is not settled.
 /// @dev The callback only works on markets whose loan token is the asset. On other markets, only whitelisted
 /// accounts can receive seized tokens.
 ///
 /// USAGE
-/// @dev The beneficiary mints tokens and can sell them, or supply them as collateral on any Midnight market
-/// that lists them and sell debt against them. Borrowers can repay directly with loan tokens or through this
-/// contract's repay callback once the receipts are in. Liquidators can liquidate undercollateralized positions,
+/// @dev An account with a mint allowance mints tokens and can sell them, or supply them as collateral on any
+/// Midnight market that lists them and sell debt against them. The market's LLTV should cover how far the
+/// settlement can fall below the oracle price. Borrowers can repay directly with loan tokens or through this
+/// contract's repay callback once the token is settled. Liquidators can liquidate undercollateralized positions,
 /// or positions with debt after maturity, subject to Midnight's liquidation lock and the market's liquidator gate.
 /// @dev The borrower first authorizes this contract on Midnight, then calls repay with this contract as `callback`
-/// and the ABI-encoded collateral index as data. onRepay withdraws and burns the borrower's tokens and approves
-/// Midnight for the repaid units. No explicit whitelisting is needed. The callback only works on markets whose loan
-/// token is the asset and reverts if the contract does not hold enough cash.
+/// and the ABI-encoded collateral index as data. onRepay withdraws and redeems just enough of the borrower's tokens,
+/// rounded up, and approves Midnight for the repaid units. No explicit whitelisting is needed. The callback only
+/// works on markets whose loan token is the asset and reverts if the token is not settled or settled at zero.
 /// @dev A partial repayment reverts if withdrawing the redeemed collateral leaves the position unhealthy.
 ///
 /// TRUST
-/// @dev Holders trust the queue's owner to designate the beneficiary and whitelist other holders, the signer to report
-/// settlements, and the payer to pay settlements. First check
-/// `isReceivableToken(token)` on the expected factory, then verify that `IReceivableQueue(token.queue()).signer()`
-/// is the expected signer.
+/// @dev Holders trust the issuer to set the mint allowances, which dilute the settlement, and to whitelist other
+/// holders. They trust the settler to settle the assets owed. First check `isReceivableToken(token)` on the expected
+/// factory, then verify that `issuer` and `settler` are the expected ones.
 contract ReceivableToken is IReceivableToken {
+    using UtilsLib for uint256;
+
     /// STORAGE ///
-    address public immutable queue;
     address public immutable midnight;
+    address public immutable issuer;
+    address public immutable settler;
     address public immutable asset;
     uint8 public immutable decimals;
 
-    uint256 public borrowPower;
-    uint256 public nonce;
     string public name;
     string public symbol;
-    mapping(address account => bool) internal _mintWhitelisted;
     uint256 public totalSupply;
     mapping(address account => uint256) public balanceOf;
     mapping(address owner => mapping(address spender => uint256)) public allowance;
-    /// @dev Total tokens ever minted, including before any beneficiary change.
-    uint256 public minted;
+    mapping(address account => uint256) public mintAllowance;
+    uint256 public totalMintAllowance;
+    /// @dev Assets paid at settlement.
+    uint256 public settlementAssets;
+    /// @dev Tokens minted plus mint allowances at settlement. Zero until settled.
+    uint256 public settlementSupply;
 
     /// CONSTRUCTOR ///
 
-    constructor() {
-        queue = msg.sender;
-        IReceivableQueue deployer = IReceivableQueue(queue);
-        midnight = deployer.midnight();
-        asset = deployer.asset();
-        decimals = IERC20(asset).decimals();
-        emit Constructor(queue, midnight, asset, decimals);
+    constructor(
+        address _midnight,
+        address _issuer,
+        address _settler,
+        address _asset,
+        string memory _name,
+        string memory _symbol
+    ) {
+        midnight = _midnight;
+        issuer = _issuer;
+        settler = _settler;
+        asset = _asset;
+        decimals = IERC20(_asset).decimals();
+        name = _name;
+        symbol = _symbol;
+        emit Constructor(_midnight, _issuer, _settler, _asset, decimals, _name, _symbol);
     }
 
-    /// @dev The queue calls this once, immediately after deploying the token for its settlement nonce.
-    function initialize(uint256 _borrowPower, uint256 _nonce) external {
-        require(msg.sender == queue, NotQueue());
-        borrowPower = _borrowPower;
-        nonce = _nonce;
-        IReceivableQueue deployer = IReceivableQueue(queue);
-        string memory suffix = string.concat(" #", _toString(_nonce));
-        name = string.concat(deployer.name(), suffix);
-        symbol = string.concat(deployer.symbol(), suffix);
-        emit Initialize(_borrowPower, _nonce, name, symbol);
+    /// ISSUER FUNCTIONS ///
+
+    /// @dev Sets how many more tokens `account` can mint. The issuer should whitelist the accounts it lets mint.
+    function setMintAllowance(address account, uint256 newMintAllowance) external {
+        require(msg.sender == issuer, NotIssuer());
+        require(settlementSupply == 0, AlreadySettled());
+        totalMintAllowance = totalMintAllowance - mintAllowance[account] + newMintAllowance;
+        mintAllowance[account] = newMintAllowance;
+        emit SetMintAllowance(account, newMintAllowance);
+    }
+
+    /// SETTLER FUNCTIONS ///
+
+    /// @dev Fixes what the tokens redeem for. The settler must have sent `assets` to this contract beforehand.
+    function settle(uint256 assets) external {
+        require(msg.sender == settler, NotSettler());
+        require(settlementSupply == 0, AlreadySettled());
+        uint256 supply = totalSupply + totalMintAllowance;
+        require(supply != 0, NoSupply());
+        require(assets <= cash(), InsufficientCash());
+        settlementAssets = assets;
+        settlementSupply = supply;
+        emit Settle(assets, supply);
     }
 
     /// MINTER FUNCTIONS ///
 
-    /// @dev Mints `amount` tokens to the current beneficiary, within the fixed borrow power, and whitelists the caller.
-    function mint(uint256 amount) external {
-        _mint(amount);
+    /// @dev Mints `amount` tokens to `receiver`, within the caller's mint allowance.
+    function mint(uint256 amount, address receiver) external {
+        _mint(amount, receiver);
     }
 
-    /// @dev Mints `amount` tokens to the current beneficiary and redeems them for assets sent to `receiver`.
-    function mintAndRedeem(uint256 amount, address receiver) external {
-        _mint(amount);
-        _redeem(amount, receiver);
+    /// @dev Redeems `amount` tokens of the caller's mint allowance for assets sent to `receiver`.
+    function mintAndRedeem(uint256 amount, address receiver) external returns (uint256) {
+        _mint(amount, address(this));
+        return _redeem(address(this), amount, receiver);
     }
 
     /// HOLDER FUNCTIONS ///
 
-    /// @dev Burns `amount` tokens of the caller and sends `amount` assets to `receiver`.
-    function redeem(uint256 amount, address receiver) external {
-        _redeem(amount, receiver);
+    /// @dev Burns `amount` tokens of the caller and sends the assets they redeem for to `receiver`.
+    function redeem(uint256 amount, address receiver) external returns (uint256) {
+        return _redeem(msg.sender, amount, receiver);
     }
 
     /// LIQUIDATE CALLBACK ///
 
-    /// @dev Called by Midnight in a liquidation with this contract as `receiver` and `callback`. Burns the seized
+    /// @dev Called by Midnight in a liquidation with this contract as `receiver` and `callback`. Redeems the seized
     /// tokens, approves Midnight for `repaidUnits` and sends the remaining assets to the liquidator (`caller`).
     function onLiquidate(
         address caller,
@@ -144,20 +174,21 @@ contract ReceivableToken is IReceivableToken {
         require(market.collateralParams[collateralIndex].token == address(this), InvalidLiquidation());
         require(market.loanToken == asset, InvalidLiquidation());
 
-        require(seizedAssets <= cash(), InsufficientCash());
+        uint256 assets = previewRedeem(seizedAssets);
         _debit(address(this), seizedAssets);
         emit Transfer(address(this), address(0), seizedAssets);
-        emit RedeemSeized(caller, id, borrower, seizedAssets, repaidUnits);
+        emit RedeemSeized(caller, id, borrower, seizedAssets, assets, repaidUnits);
 
         ERC20Lib.safeApprove(asset, midnight, repaidUnits);
-        SafeTransferLib.safeTransfer(asset, caller, seizedAssets - repaidUnits);
+        SafeTransferLib.safeTransfer(asset, caller, assets - repaidUnits);
         return CALLBACK_SUCCESS;
     }
 
     /// REPAY CALLBACK ///
 
-    /// @dev Called by Midnight with this contract as `callback`. Withdraws and burns `units` tokens from
-    /// `onBehalf`'s collateral and approves Midnight for the repaid units. Data is the ABI-encoded collateral index.
+    /// @dev Called by Midnight with this contract as `callback`. Withdraws from `onBehalf`'s collateral the tokens
+    /// that redeem for `units` assets, rounded up, burns them and approves Midnight for the repaid units. Data is the
+    /// ABI-encoded collateral index.
     function onRepay(bytes32 id, Market memory market, uint256 units, address onBehalf, bytes memory data)
         external
         returns (bytes32)
@@ -166,12 +197,13 @@ contract ReceivableToken is IReceivableToken {
         uint256 collateralIndex = abi.decode(data, (uint256));
         require(market.collateralParams[collateralIndex].token == address(this), InvalidRepayment());
         require(market.loanToken == asset, InvalidRepayment());
-        require(units <= cash(), InsufficientCash());
+        require(settlementSupply != 0, NotSettled());
 
-        IMidnight(midnight).withdrawCollateral(market, collateralIndex, units, onBehalf, address(this));
-        _debit(address(this), units);
-        emit Transfer(address(this), address(0), units);
-        emit RedeemRepaid(id, onBehalf, units);
+        uint256 amount = units.mulDivUp(settlementSupply, settlementAssets);
+        IMidnight(midnight).withdrawCollateral(market, collateralIndex, amount, onBehalf, address(this));
+        _debit(address(this), amount);
+        emit Transfer(address(this), address(0), amount);
+        emit RedeemRepaid(id, onBehalf, amount, units);
 
         ERC20Lib.safeApprove(asset, midnight, units);
         return CALLBACK_SUCCESS;
@@ -180,13 +212,18 @@ contract ReceivableToken is IReceivableToken {
     /// VIEW FUNCTIONS ///
 
     function isWhitelisted(address account) public view returns (bool) {
-        return account == midnight || account == address(this) || _mintWhitelisted[account]
-            || IReceivableQueue(queue).isWhitelisted(account);
+        return account == midnight || account == address(this) || IReceivableIssuer(issuer).isWhitelisted(account);
     }
 
-    /// @dev Receipts held by the contract.
+    /// @dev Assets held by the contract.
     function cash() public view returns (uint256) {
         return IERC20(asset).balanceOf(address(this));
+    }
+
+    /// @dev Assets that `amount` tokens redeem for, rounded down.
+    function previewRedeem(uint256 amount) public view returns (uint256) {
+        require(settlementSupply != 0, NotSettled());
+        return amount.mulDivDown(settlementAssets, settlementSupply);
     }
 
     /// ERC20 ///
@@ -217,39 +254,23 @@ contract ReceivableToken is IReceivableToken {
 
     /// HELPERS ///
 
-    function _mint(uint256 amount) internal {
-        require(msg.sender == IReceivableQueue(queue).beneficiary(), NotBeneficiary());
-        require(amount <= borrowPower - minted, ExceedsReceivables());
-        minted += amount;
+    function _mint(uint256 amount, address receiver) internal {
+        uint256 allowed = mintAllowance[msg.sender];
+        require(amount <= allowed, InsufficientMintAllowance());
+        mintAllowance[msg.sender] = allowed - amount;
+        totalMintAllowance -= amount;
+        emit Mint(msg.sender, receiver, amount);
 
-        if (!_mintWhitelisted[msg.sender] && !IReceivableQueue(queue).isWhitelisted(msg.sender)) {
-            _mintWhitelisted[msg.sender] = true;
-            emit Whitelist(msg.sender, msg.sender);
-        }
-        emit Mint(msg.sender, amount);
-
-        _credit(msg.sender, amount);
-        emit Transfer(address(0), msg.sender, amount);
+        _credit(receiver, amount);
+        emit Transfer(address(0), receiver, amount);
     }
 
-    function _redeem(uint256 amount, address receiver) internal {
-        require(amount <= cash(), InsufficientCash());
-        _debit(msg.sender, amount);
-        emit Transfer(msg.sender, address(0), amount);
-        emit Redeem(msg.sender, receiver, amount);
-        SafeTransferLib.safeTransfer(asset, receiver, amount);
-    }
-
-    function _toString(uint256 value) internal pure returns (string memory) {
-        uint256 digits = 1;
-        for (uint256 remaining = value; remaining >= 10; remaining /= 10) ++digits;
-        bytes memory result = new bytes(digits);
-        while (digits != 0) {
-            // forge-lint: disable-next-line(unsafe-typecast)
-            result[--digits] = bytes1(uint8(48 + value % 10));
-            value /= 10;
-        }
-        return string(result);
+    function _redeem(address from, uint256 amount, address receiver) internal returns (uint256 assets) {
+        assets = previewRedeem(amount);
+        _debit(from, amount);
+        emit Transfer(from, address(0), amount);
+        emit Redeem(msg.sender, receiver, amount, assets);
+        SafeTransferLib.safeTransfer(asset, receiver, assets);
     }
 
     function _transfer(address from, address to, uint256 amount) internal {

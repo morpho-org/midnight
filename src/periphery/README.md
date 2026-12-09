@@ -46,29 +46,40 @@ An onchain mempool for Midnight.
 Its fallback publishes calldata in a `Data` event.
 Calldata is limited to 1,000,000 bytes.
 
+### `ReceivableTokenFactory`
+
+Deploys deterministic receivable tokens with `CREATE2` and records them in `isReceivableToken`.
+Anyone can create a token and is its issuer. The creator chooses the settler, the asset, the name, the symbol and a salt.
+The token address can be computed offchain before deployment using CREATE2 with the factory as deployer, the salt, and the hash of the token creation bytecode followed by its ABI-encoded constructor arguments.
+Verifiers should check `isReceivableToken(token)` on the expected factory and that the token's `issuer` and `settler` are the expected ones.
+
+### `ReceivableToken`
+
+An ERC-20 claim on a receivable that is paid in one settlement and can be used as Midnight collateral.
+Until settlement, the issuer sets how many tokens each account can mint. Accounts can mint within their allowance before or after settlement.
+The settler sends the assets paid for the receivable to the token, then calls `settle` once with their amount, which can be less or more than one unit of the asset per token.
+Once settled, every token redeems for the same share of the settled assets, counting the mint allowances left at settlement. Nothing redeems before settlement.
+An account can use `mintAndRedeem` to collect the share of the allowance it did not mint.
+Only whitelisted accounts can receive nonzero transfers. Midnight and the token itself are always whitelisted; the issuer, which must implement `isWhitelisted`, whitelists the others.
+On markets whose loan token is the asset, the token can redeem collateral during repayment or liquidation once settled.
+
 ### `ReceivableQueueFactory`
 
-Deploys deterministic queues with `CREATE2` and records them and their tokens in `isQueue` and `isReceivableToken`.
-Verifiers should check `isReceivableToken(token)` on the expected factory and that `IReceivableQueue(token.queue()).signer()` is the expected signer.
+Deploys deterministic queues with `CREATE2` and records them in `isQueue`.
+Verifiers should check `isReceivableToken(token)` on the expected token factory, `isQueue(token.issuer())` on the expected queue factory, and that `IReceivableQueue(token.issuer()).signer()` is the expected signer.
 
 ### `ReceivableQueue`
 
+Issuer and settler of receivable tokens for a payer that reports signed net settlements and pays them in full.
 Receives payments at a fixed address. The owner is set at creation and can transfer ownership or change the beneficiary without changing where payments are sent.
 The owner can permanently allow an account to receive any current or future token from this queue. Transferring ownership leaves existing entries in place.
 Anyone can call `submitReport` to relay a queue-bound signed report in nonce order.
 Negative amounts carry forward as a deficit; any remaining positive amount becomes the borrow power of a new token.
-The queue deploys and initializes the token with its borrow power and nonce in the same transaction, then registers it with the factory.
-The token address can be computed offchain before deployment using CREATE2 with the queue as deployer, the nonce as salt, and the hash of the token creation bytecode used by that queue.
-Anyone can route the queue's balance to tokens oldest first. Excess payments stay in the queue for future settlements.
-
-### `ReceivableToken`
-
-An ERC-20 claim on a settlement that can be used as Midnight collateral.
-Only the queue's current beneficiary can mint, up to the token's remaining borrow power, including on tokens created before a beneficiary change.
-The beneficiary can use `mintAndRedeem` to collect funds they did not borrow against. Changing the beneficiary does not move existing balances or remove whitelisting.
-Only whitelisted accounts can receive nonzero transfers. Tokens redeem one for one, first come, first served while funded.
-Midnight and the token itself are always whitelisted. Minting whitelists the beneficiary on that token only, unless the queue already allows the account.
-On markets whose loan token is the asset, the token can redeem collateral during repayment or liquidation.
+The queue creates the token through the token factory, with the nonce as salt and in its name and symbol, and holds its mint allowance.
+Only the queue's current beneficiary can mint, through the queue, up to the token's remaining borrow power, including on tokens created before a beneficiary change.
+Minting whitelists the beneficiary on the queue. Changing the beneficiary does not move existing balances or remove whitelisting.
+The beneficiary can use `mintAndRedeem` to collect the funds of a settled token they did not borrow against.
+Anyone can settle tokens with the queue's balance, oldest first. A token is only settled in full, so its tokens redeem one for one. Payments that do not cover the next token stay in the queue for future settlements.
 
 ## Libraries
 

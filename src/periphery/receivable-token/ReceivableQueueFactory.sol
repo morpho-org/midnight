@@ -5,16 +5,15 @@ pragma solidity 0.8.34;
 import {ReceivableQueue} from "./ReceivableQueue.sol";
 import {IReceivableQueueFactory} from "./interfaces/IReceivableQueueFactory.sol";
 
-/// @dev Deploys and registers deterministic queues and records the receivable tokens they create.
+/// @dev Deploys and registers deterministic queues, which create their tokens through the token factory.
 contract ReceivableQueueFactory is IReceivableQueueFactory {
-    address public immutable midnight;
+    address public immutable tokenFactory;
 
     mapping(address queue => bool) public isQueue;
-    mapping(address token => bool) public isReceivableToken;
 
-    constructor(address _midnight) {
-        midnight = _midnight;
-        emit Constructor(_midnight, msg.sender);
+    constructor(address _tokenFactory) {
+        tokenFactory = _tokenFactory;
+        emit Constructor(_tokenFactory, msg.sender);
     }
 
     function createQueue(
@@ -26,13 +25,8 @@ contract ReceivableQueueFactory is IReceivableQueueFactory {
         string memory symbol
     ) external returns (address queue) {
         bytes32 salt = keccak256(abi.encode(owner, beneficiary, asset, signer, name, symbol));
-        queue = address(new ReceivableQueue{salt: salt}(midnight, owner, beneficiary, asset, signer, name, symbol));
+        queue = address(new ReceivableQueue{salt: salt}(tokenFactory, owner, beneficiary, asset, signer, name, symbol));
         isQueue[queue] = true;
         emit CreateQueue(queue, owner, beneficiary, asset, signer, name, symbol, msg.sender);
-    }
-
-    function registerToken(address token) external {
-        require(isQueue[msg.sender], NotQueue());
-        isReceivableToken[token] = true;
     }
 }
