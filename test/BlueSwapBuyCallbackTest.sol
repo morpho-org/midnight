@@ -2,12 +2,15 @@
 // Copyright (c) 2026 Morpho Association
 pragma solidity ^0.8.0;
 
+import {stdError} from "../lib/forge-std/src/StdError.sol";
 import {IMorpho, MarketParams} from "../lib/morpho-blue/src/interfaces/IMorpho.sol";
 import {MarketParamsLib} from "../lib/morpho-blue/src/libraries/MarketParamsLib.sol";
 import {ORACLE_PRICE_SCALE} from "../lib/morpho-blue/src/libraries/ConstantsLib.sol";
+import {IrmMock} from "../lib/morpho-blue/src/mocks/IrmMock.sol";
 import {Market, Offer, CollateralParams} from "../src/interfaces/IMidnight.sol";
 import {MAX_TICK} from "../src/libraries/TickLib.sol";
 import {CALLBACK_SUCCESS} from "../src/libraries/ConstantsLib.sol";
+import {UtilsLib} from "../src/libraries/UtilsLib.sol";
 import {BlueSwapBuyCallback} from "../src/periphery/blue-swap-buy-callback/BlueSwapBuyCallback.sol";
 import {IBlueSwapBuyCallback} from "../src/periphery/blue-swap-buy-callback/interfaces/IBlueSwapBuyCallback.sol";
 import {ISwapper} from "../src/periphery/blue-swap-buy-callback/interfaces/ISwapper.sol";
@@ -23,6 +26,7 @@ import {IRateRatifierV1} from "../src/ratifiers/interfaces/IRateRatifierV1.sol";
 import {ISetterRatifier} from "../src/ratifiers/interfaces/ISetterRatifier.sol";
 import {BaseTest, LLTV, LIQUIDATION_CURSOR} from "./BaseTest.sol";
 import {ERC20} from "./erc20s/ERC20.sol";
+import {ERC20USDT} from "./erc20s/ERC20USDT.sol";
 import {GenericSwapper} from "./helpers/GenericSwapper.sol";
 import {MockExchange} from "./helpers/MockExchange.sol";
 
@@ -299,6 +303,30 @@ contract BlueSwapBuyCallbackTest is BlueSwapBuyCallbackBase {
         assertEq(midnight.credit(toId(market), lender), 1e18);
     }
 
+    function testRepeatedTakesSettleInUSDT() public {
+        ERC20USDT usdt = new ERC20USDT("USDT");
+        tokenOut = SwapToken(address(usdt));
+        market.loanToken = address(usdt);
+        midnight.setMarketTickSpacing(midnight.touchMarket(market), 1);
+        price = ORACLE_PRICE_SCALE;
+        supply(2e6);
+        configureRoute(1e6, 2e6);
+        collateralize(market, borrower, 2e6);
+        (Offer memory offer, bytes memory proof) = signedOffer(2e6);
+
+        for (uint256 i; i < 2; i++) {
+            vm.prank(borrower);
+            (uint256 buyerAssets, uint256 sellerAssets) =
+                midnight.take(offer, proof, 1e6, borrower, borrower, address(0), hex"");
+            assertEq(buyerAssets, 1e6);
+            assertEq(sellerAssets, 1e6);
+            assertEq(usdt.balanceOf(borrower), (i + 1) * 1e6);
+            assertEq(usdt.allowance(address(callback), address(midnight)), 0);
+        }
+        assertEq(tokenIn.balanceOf(address(exchange)), 2e6);
+        assertRouteCleared();
+    }
+
     function testSkimDonations() public {
         deal(address(tokenOut), address(callback), 1e18);
         assertEq(tokenOut.balanceOf(address(callback)), 1e18);
@@ -456,26 +484,87 @@ contract BlueSwapBuyCallbackTest is BlueSwapBuyCallbackBase {
 
     function testBoundLiquidity() public {
         supply(1e6);
+        borrowOnBlue(4e5);
+        assertEq(callback.buyerAssetsBound(bytes32(0), market, lender, data()), 6e17);
+    }
+
+    function borrowOnBlue(uint256 assets) internal {
         deal(address(collateralToken1), borrower, 1e18);
         vm.startPrank(borrower);
         ERC20Lib.safeApprove(address(collateralToken1), address(blue), 1e18);
         blue.supplyCollateral(params, 1e18, borrower, hex"");
-        blue.borrow(params, 4e5, 0, borrower, borrower);
+        blue.borrow(params, assets, 0, borrower, borrower);
         vm.stopPrank();
-        assertEq(callback.buyerAssetsBound(bytes32(0), market, lender, data()), 6e17);
     }
 
-    function testConvertedBoundIsTakeable() public {
-        supply(1e6);
-        uint128 units = uint128(callback.buyerAssetsBound(bytes32(0), market, lender, data()));
-        assertEq(units, 1e18);
-        configureRoute(1e6, units);
-        collateralize(market, borrower, units);
-        (Offer memory offer, bytes memory proof) = signedOffer(units);
+    function testFuzzConvertedBound(uint256 assets, uint256 limitPrice, bool reverseDecimals) public {
+        if (reverseDecimals) {
+            tokenIn = new SwapToken(18);
+            tokenOut = new SwapToken(6);
+            params.loanToken = address(tokenIn);
+            blue.createMarket(params);
+            market.loanToken = address(tokenOut);
+            midnight.setMarketTickSpacing(midnight.touchMarket(market), 1);
+        }
+
+        uint256 sourceUnit = 10 ** uint256(tokenIn.decimals());
+        uint256 parity = ORACLE_PRICE_SCALE * 10 ** uint256(tokenOut.decimals()) / sourceUnit;
+        assets = bound(assets, sourceUnit, 1e9 * sourceUnit);
+        price = bound(limitPrice, parity / 1e6, parity * 1e6);
+        supply(assets);
+
+        uint256 quotedAssets = callback.buyerAssetsBound(bytes32(0), market, lender, data());
+        uint256 scaledValue = assets * price;
+        assertLe(quotedAssets * ORACLE_PRICE_SCALE, scaledValue);
+        assertLt(scaledValue, (quotedAssets + 1) * ORACLE_PRICE_SCALE);
+
+        // A fill above the quote may still round down to a withdrawable amount.
+        uint128 firstUnfillable = UtilsLib.toUint128(UtilsLib.mulDivUp(assets + 1, price, ORACLE_PRICE_SCALE));
+        collateralize(market, borrower, firstUnfillable);
+        (Offer memory offer, bytes memory proof) = signedOffer(firstUnfillable);
+        configure(firstUnfillable);
+        vm.expectRevert(stdError.arithmeticError, address(blue));
         vm.prank(borrower);
-        (uint256 buyerAssets,) = midnight.take(offer, proof, units, borrower, borrower, address(0), hex"");
-        assertEq(buyerAssets, units);
-        assertEq(blue.position(params.id(), address(callback)).supplyShares, 0);
+        midnight.take(offer, proof, firstUnfillable, borrower, borrower, address(0), hex"");
+
+        configure(quotedAssets);
+        vm.prank(borrower);
+        (uint256 buyerAssets, uint256 sellerAssets) =
+            midnight.take(offer, proof, quotedAssets, borrower, borrower, address(0), hex"");
+        assertEq(buyerAssets, quotedAssets);
+        assertEq(tokenOut.balanceOf(borrower), sellerAssets);
+        uint256 withdrawn = tokenIn.balanceOf(address(swapper));
+        assertLe(withdrawn * price, buyerAssets * ORACLE_PRICE_SCALE);
+        assertLt(buyerAssets * ORACLE_PRICE_SCALE, (withdrawn + 1) * price);
+    }
+
+    function testTakeAfterBlueInterestAccrues() public {
+        IrmMock irm = new IrmMock();
+        blue.enableIrm(address(irm));
+        params.irm = address(irm);
+        blue.createMarket(params);
+
+        supply(1e12);
+        deal(address(tokenIn), address(this), 2e12);
+        ERC20Lib.safeApprove(address(tokenIn), address(blue), 2e12);
+        blue.supply(params, 2e12, 0, otherLender, hex"");
+        borrowOnBlue(1e12);
+        uint128 quotedAssets = UtilsLib.toUint128(callback.buyerAssetsBound(bytes32(0), market, lender, data()));
+        assertEq(quotedAssets, 1e24);
+        configureRoute(1e12, quotedAssets);
+        collateralize(market, borrower, quotedAssets);
+        (Offer memory offer, bytes memory proof) = signedOffer(quotedAssets);
+
+        vm.warp(block.timestamp + 90);
+        assertGt(callback.buyerAssetsBound(bytes32(0), market, lender, data()), quotedAssets);
+        assertEq(blue.market(params.id()).totalSupplyAssets, 3e12);
+        vm.prank(borrower);
+        (uint256 buyerAssets, uint256 sellerAssets) =
+            midnight.take(offer, proof, quotedAssets, borrower, borrower, address(0), hex"");
+        assertEq(buyerAssets, quotedAssets);
+        assertEq(tokenOut.balanceOf(borrower), sellerAssets);
+        assertGt(blue.market(params.id()).totalSupplyAssets, 2e12);
+        assertGt(blue.position(params.id(), address(callback)).supplyShares, 0);
         assertRouteCleared();
     }
 
