@@ -22,7 +22,7 @@ Every positive buy withdraws `sourceAssets = buyerAssets * ORACLE_PRICE_SCALE / 
 A zero swapper skips the swap without checking token equality; Midnight's pull still enforces payment.
 Same-token offers sign `limitPrice = 1e36` (or higher for a premium), and takers pass `abi.encode(address(0), bytes(""))` as taker data to skip the swap.
 At `limitPrice = 1e36`, the bound equals the available Blue assets.
-Every successful callback emits `OnBuy(caller, id, buyerAssets, sourceAssets, swapper)`, including zero buys and direct withdrawals; `swapper` is zero when no swap happens.
+Every successful callback emits `OnBuy(blueMarketId, id, buyerAssets, sourceAssets, swapper)`, including zero buys and direct withdrawals. `blueMarketId` identifies the Blue funding market, `id` identifies the Midnight market, and `swapper` is zero when no swap happens.
 
 The owner manages Blue permissions with `setAuthorization`; signature-based authorization is not supported.
 Skimming follows `BlueBuyCallback`.

@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Morpho Association
 pragma solidity ^0.8.0;
 
-import {IMorpho, MarketParams} from "../lib/morpho-blue/src/interfaces/IMorpho.sol";
+import {Id, IMorpho, MarketParams} from "../lib/morpho-blue/src/interfaces/IMorpho.sol";
 import {MarketParamsLib} from "../lib/morpho-blue/src/libraries/MarketParamsLib.sol";
 import {ORACLE_PRICE_SCALE} from "../lib/morpho-blue/src/libraries/ConstantsLib.sol";
 import {Market, Offer, CollateralParams} from "../src/interfaces/IMidnight.sol";
@@ -187,7 +187,7 @@ contract BlueSwapBuyCallbackTest is BlueSwapBuyCallbackBase {
         bytes memory callbackData = abi.encode(abi.encode(params, ORACLE_PRICE_SCALE), abi.encode(address(0), hex""));
         assertEq(callback.buyerAssetsBound(bytes32(0), market, lender, callbackData), 1e6);
         vm.expectEmit(address(callback));
-        emit IBlueSwapBuyCallback.OnBuy(address(midnight), bytes32(0), 1e6, 1e6, address(0));
+        emit IBlueSwapBuyCallback.OnBuy(Id.unwrap(params.id()), bytes32(0), 1e6, 1e6, address(0));
         vm.prank(address(midnight));
         assertEq(callback.onBuy(bytes32(0), market, 1e6, 0, 0, lender, callbackData), CALLBACK_SUCCESS);
         assertEq(tokenIn.balanceOf(address(callback)), 1e6);
@@ -346,7 +346,7 @@ contract BlueSwapBuyCallbackTest is BlueSwapBuyCallbackBase {
     function testZeroBuy() public {
         price = 0;
         vm.expectEmit(address(callback));
-        emit IBlueSwapBuyCallback.OnBuy(address(midnight), bytes32(0), 0, 0, address(0));
+        emit IBlueSwapBuyCallback.OnBuy(Id.unwrap(params.id()), bytes32(0), 0, 0, address(0));
         vm.prank(address(midnight));
         assertEq(
             callback.onBuy(bytes32(0), market, 0, 0, 0, lender, abi.encode(abi.encode(params, price), hex"")),
@@ -473,7 +473,7 @@ contract BlueSwapBuyCallbackTest is BlueSwapBuyCallbackBase {
         supply(1e6);
         configure(1e18 + 1);
         vm.expectEmit(address(callback));
-        emit IBlueSwapBuyCallback.OnBuy(address(midnight), bytes32(0), 1e18 + 1, 1e6, address(swapper));
+        emit IBlueSwapBuyCallback.OnBuy(Id.unwrap(params.id()), bytes32(0), 1e18 + 1, 1e6, address(swapper));
         buy(1e18 + 1);
         assertEq(tokenIn.balanceOf(address(swapper)), 1e6);
     }
