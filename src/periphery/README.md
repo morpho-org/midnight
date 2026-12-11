@@ -33,8 +33,8 @@ The factory uses owner and salt to deploy deterministically and records `callbac
 Wraps an existing ratifier so makers commit to maker data while takers choose execution data.
 
 1. **Ratify the offer.** Authorize the wrapper on Midnight and use the inner ratifier's normal offer leaf with `callbackData = makerData` and `ratifier = wrapper`.
-2. **Post the offer.** Publish it with `callbackData = makerData` so the posted bytes match the ratified leaf. An order book that extracts `makerData` before hashing the leaf can also accept `callbackData = abi.encode(makerData, bytes(""))` with empty taker data.
-3. **Take the offer.** Set `callbackData = abi.encode(makerData, takerData)` before calling `Midnight.take`. Keep `makerData` byte-for-byte identical and reuse the original `ratifierData`.
+2. **Post the offer.** Publish it with `callbackData = makerData` so the order book can hash the posted offer using the inner ratifier's leaf format.
+3. **Take the offer.** Treat the posted `callbackData` as `makerData` and set `callbackData = abi.encode(makerData, takerData)` for the call to `Midnight.take`. Keep `makerData` byte-for-byte identical and reuse the original `ratifierData`.
 
 The callback address and maker data remain bound; taker data does not.
 Since the leaf includes `offer.ratifier`, direct-inner and wrapper offers are not interchangeable.
