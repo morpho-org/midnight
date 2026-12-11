@@ -312,7 +312,7 @@ contract BlueSwapBuyCallbackTest is BlueSwapBuyCallbackBase {
         configure(1e18 - 1);
         collateralize(market, borrower, 1e18);
         (Offer memory offer, bytes memory proof) = signedOffer(1e18);
-        vm.expectRevert(abi.encodeWithSignature("Error(string)", "Insufficient balance"));
+        vm.expectRevert(IBlueSwapBuyCallback.InsufficientOutput.selector);
         vm.prank(borrower);
         midnight.take(offer, proof, 1e18, borrower, borrower, address(0), hex"");
         assertEq(tokenIn.balanceOf(address(blue)), 1e6);
@@ -323,25 +323,24 @@ contract BlueSwapBuyCallbackTest is BlueSwapBuyCallbackBase {
         collateralize(market, borrower, 1e18);
         (Offer memory offer, bytes memory proof) = signedOffer(1e18);
         offer.callbackData = abi.encode(abi.encode(params, price), abi.encode(address(0), hex""));
-        vm.expectRevert(abi.encodeWithSignature("Error(string)", "Insufficient balance"));
+        vm.expectRevert(IBlueSwapBuyCallback.InsufficientOutput.selector);
         vm.prank(borrower);
         midnight.take(offer, proof, 1e18, borrower, borrower, address(0), hex"");
         assertEq(tokenIn.balanceOf(address(blue)), 1e6);
         assertEq(tokenIn.balanceOf(address(callback)), 0);
     }
 
-    function testPreexistingBalanceCanFundDelivery() public {
+    function testPreexistingBalanceCannotFundDelivery() public {
         supply(1e6);
         configure(1e18 - 1);
         deal(address(tokenOut), address(callback), 1);
         collateralize(market, borrower, 1e18);
         (Offer memory offer, bytes memory proof) = signedOffer(1e18);
+        vm.expectRevert(IBlueSwapBuyCallback.InsufficientOutput.selector);
         vm.prank(borrower);
-        (uint256 buyerAssets, uint256 sellerAssets) =
-            midnight.take(offer, proof, 1e18, borrower, borrower, address(0), hex"");
-        assertEq(buyerAssets, 1e18);
-        assertEq(tokenOut.balanceOf(borrower), sellerAssets);
-        assertEq(tokenOut.balanceOf(address(callback)), 0);
+        midnight.take(offer, proof, 1e18, borrower, borrower, address(0), hex"");
+        assertEq(tokenIn.balanceOf(address(blue)), 1e6);
+        assertEq(tokenOut.balanceOf(address(callback)), 1);
     }
 
     function testInvalidReturn() public {
