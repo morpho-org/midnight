@@ -16,7 +16,11 @@ interface IBlueSwapBuyCallback is IBuyCallback, IBuyerAssetsBound {
     event Skim(address indexed caller, address indexed token, uint256 assets);
     /// @dev Emitted for every buy, including zero buys. swapper is zero when no swap is needed.
     event OnBuy(
-        address indexed caller, bytes32 indexed id, uint256 buyerAssets, uint256 sourceAssets, address indexed swapper
+        bytes32 indexed blueMarketId,
+        bytes32 indexed id,
+        uint256 buyerAssets,
+        uint256 sourceAssets,
+        address indexed swapper
     );
 
     /// STORAGE GETTERS ///
