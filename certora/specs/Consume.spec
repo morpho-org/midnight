@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Morpho Association
 
+import "MulDivAxioms.spec";
+
 methods {
     function multicall(bytes[]) external => HAVOC_ALL DELETE;
 
@@ -9,14 +11,22 @@ methods {
 
     // Summaries for complex internals irrelevant to consumed-mapping properties.
     function IdLib.toId(Midnight.Market memory) internal returns (bytes32) => NONDET;
-    function UtilsLib.mulDivDown(uint256, uint256, uint256) internal returns (uint256) => NONDET;
-    function UtilsLib.mulDivUp(uint256, uint256, uint256) internal returns (uint256) => NONDET;
     function UtilsLib.msb(uint128) internal returns (uint256) => NONDET;
-    function TickLib.tickToPrice(uint256) internal returns (uint256) => NONDET;
     function TickLib.wExp(int256) internal returns (uint256) => NONDET;
     function isHealthy(Midnight.Market memory, bytes32, address) internal returns (bool) => NONDET;
     function settlementFee(bytes32, uint256) internal returns (uint256) => NONDET;
+
+    // Deterministic TickLib.tickToPrice summary to be able to reference the price in the rules.
+    function TickLib.tickToPrice(uint256 tick) internal returns (uint256) => summaryTickToPrice(tick);
+
+    // mulDiv is a deterministic ghost; the rules below assume only the MulDiv.spec facts they need, via MulDivAxioms.spec.
+    function UtilsLib.mulDivDown(uint256 x, uint256 y, uint256 d) internal returns (uint256) => require_uint256(ghostMulDivDown(x, y, d));
+    function UtilsLib.mulDivUp(uint256 x, uint256 y, uint256 d) internal returns (uint256) => require_uint256(ghostMulDivUp(x, y, d));
 }
+
+definition WAD() returns uint256 = 10 ^ 18;
+
+persistent ghost summaryTickToPrice(uint256) returns uint256;
 
 //  Only setConsumed and take can modify the consumed mapping.
 rule onlySetConsumedAndTakeChangeConsumed(env e, method f, calldataarg args, address user, bytes32 group) filtered { f -> f.selector != sig:setConsumed(bytes32, uint128, address).selector && f.selector != sig:take(Midnight.Offer, bytes, uint256, address, address, address, bytes).selector } {
@@ -65,7 +75,7 @@ rule takeConsumedBoundedByMax(env e, Midnight.Offer offer, bytes ratifierData, u
 }
 
 // After a successful take in units mode, the change in consumed equals the units taken.
-rule takeConsumedDelta(env e, Midnight.Offer offer, bytes ratifierData, uint256 units, address taker, address receiver, address takerCallback, bytes takerCallbackData) {
+rule takeConsumedDeltaUnits(env e, Midnight.Offer offer, bytes ratifierData, uint256 units, address taker, address receiver, address takerCallback, bytes takerCallbackData) {
     require offer.maxAssets == 0;
 
     uint256 consumedBefore = consumed(offer.maker, offer.group);
@@ -73,6 +83,20 @@ rule takeConsumedDelta(env e, Midnight.Offer offer, bytes ratifierData, uint256 
     take(e, offer, ratifierData, units, taker, receiver, takerCallback, takerCallbackData);
 
     assert consumed(offer.maker, offer.group) == consumedBefore + units;
+}
+
+// After a successful take in assets mode, the change in consumed equals the buyer assets for a buy offer and the seller assets for a sell offer.
+rule takeConsumedDeltaAssets(env e, Midnight.Offer offer, bytes ratifierData, uint256 units, address taker, address receiver, address takerCallback, bytes takerCallbackData) {
+    require offer.maxUnits == 0;
+
+    uint256 consumedBefore = consumed(offer.maker, offer.group);
+
+    uint256 buyerAssets;
+    uint256 sellerAssets;
+    buyerAssets, sellerAssets = take(e, offer, ratifierData, units, taker, receiver, takerCallback, takerCallbackData);
+
+    assert offer.buy => consumed(offer.maker, offer.group) == consumedBefore + buyerAssets;
+    assert !offer.buy => consumed(offer.maker, offer.group) == consumedBefore + sellerAssets;
 }
 
 // If consumed[offer.maker][offer.group] is already at or above maxUnits before a take in units mode, it remains unchanged.
@@ -109,4 +133,39 @@ rule fullyConsumedOfferRevertsOnNonTrivialTake(env e, Midnight.Offer offer, byte
 
     // If take does not revert, its input has to be zero.
     assert units == 0;
+}
+
+// A fully-consumed offer in assets mode only allows takes that add zero assets to consumed.
+rule fullyConsumedAssetsOfferOnlyAllowsZeroCountedAssets(env e, Midnight.Offer offer, bytes ratifierData, uint256 units, address taker, address receiver, address takerCallback, bytes takerCallbackData) {
+    require offer.maxUnits == 0;
+
+    uint256 consumedBefore = consumed(offer.maker, offer.group);
+
+    require consumedBefore >= offer.maxAssets, "assume the offer is fully consumed";
+
+    uint256 buyerAssets;
+    uint256 sellerAssets;
+    buyerAssets, sellerAssets = take(e, offer, ratifierData, units, taker, receiver, takerCallback, takerCallbackData);
+
+    assert offer.buy => buyerAssets == 0;
+    assert !offer.buy => sellerAssets == 0;
+}
+
+// A fully-consumed offer in assets mode only allows takes of units that are worth less than one asset at the offer price, and worth zero for a sell offer.
+// This rule has no counterpart in units mode: there, fullyConsumedOfferRevertsOnNonTrivialTake already shows that the units are zero.
+rule fullyConsumedAssetsOfferOnlyAllowsUnitsWorthLessThanOneAsset(env e, Midnight.Offer offer, bytes ratifierData, uint256 units, address taker, address receiver, address takerCallback, bytes takerCallbackData) {
+    require offer.maxUnits == 0;
+
+    uint256 consumedBefore = consumed(offer.maker, offer.group);
+
+    require consumedBefore >= offer.maxAssets, "assume the offer is fully consumed";
+
+    uint256 offerPrice = summaryTickToPrice(offer.tick);
+    require axiomMathMulDivDownTightBound(units, offerPrice, WAD()), "axiom";
+    require axiomMathMulDivUpRoundsUp(units, offerPrice, WAD()), "axiom";
+
+    take(e, offer, ratifierData, units, taker, receiver, takerCallback, takerCallbackData);
+
+    assert offer.buy => units * offerPrice < WAD();
+    assert !offer.buy => units * offerPrice == 0;
 }
