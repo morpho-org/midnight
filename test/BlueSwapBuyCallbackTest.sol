@@ -13,8 +13,14 @@ import {IBlueSwapBuyCallback} from "../src/periphery/blue-swap-buy-callback/inte
 import {ISwapper} from "../src/periphery/blue-swap-buy-callback/interfaces/ISwapper.sol";
 import {ERC20Lib} from "../src/periphery/libraries/ERC20Lib.sol";
 import {MakerCallbackDataRatifier} from "../src/ratifiers/MakerCallbackDataRatifier.sol";
+import {PriceRatifierV1} from "../src/ratifiers/PriceRatifierV1.sol";
+import {RateRatifierV1} from "../src/ratifiers/RateRatifierV1.sol";
+import {SetterRatifier} from "../src/ratifiers/SetterRatifier.sol";
 import {HashLib} from "../src/ratifiers/libraries/HashLib.sol";
 import {Signature, IEcrecoverRatifier} from "../src/ratifiers/interfaces/IEcrecoverRatifier.sol";
+import {IPriceRatifierV1} from "../src/ratifiers/interfaces/IPriceRatifierV1.sol";
+import {IRateRatifierV1} from "../src/ratifiers/interfaces/IRateRatifierV1.sol";
+import {ISetterRatifier} from "../src/ratifiers/interfaces/ISetterRatifier.sol";
 import {BaseTest, LLTV, LIQUIDATION_CURSOR} from "./BaseTest.sol";
 import {ERC20} from "./erc20s/ERC20.sol";
 import {GenericSwapper} from "./helpers/GenericSwapper.sol";
@@ -160,7 +166,7 @@ abstract contract BlueSwapBuyCallbackBase is BaseTest {
         assertEq(callback.onBuy(bytes32(0), market, assets, 0, 0, lender, data()), CALLBACK_SUCCESS);
     }
 
-    function signedOffer(uint128 units) internal view returns (Offer memory offer, bytes memory ratifierData) {
+    function makerOffer(uint128 units) internal view returns (Offer memory offer) {
         offer.market = market;
         offer.buy = true;
         offer.maker = lender;
@@ -171,6 +177,10 @@ abstract contract BlueSwapBuyCallbackBase is BaseTest {
         offer.ratifier = address(wrapper);
         offer.maxUnits = units;
         offer.continuousFeeCap = type(uint256).max;
+    }
+
+    function signedOffer(uint128 units) internal view returns (Offer memory offer, bytes memory ratifierData) {
+        offer = makerOffer(units);
         bytes32 root = HashLib.hashOffer(offer);
         Signature memory sig = signature(root, privateKey[lender], address(ecrecoverRatifier), 0);
         ratifierData = abi.encode(sig, root, 0, new bytes32[](0));
@@ -592,5 +602,82 @@ contract MakerCallbackDataRatifierTest is BlueSwapBuyCallbackBase {
         offer.ratifier = address(ecrecoverRatifier);
         vm.expectRevert(IEcrecoverRatifier.InvalidProof.selector);
         wrapper.isRatified(offer, proof, borrower);
+    }
+
+    function testSetterRatifier() public {
+        SetterRatifier ratifier = new SetterRatifier(address(midnight));
+        wrapper = new MakerCallbackDataRatifier(address(ratifier));
+        Offer memory offer = makerOffer(1e18);
+        bytes32 root = HashLib.hashOffer(offer);
+        vm.prank(lender);
+        ratifier.setIsRootRatified(lender, root, true);
+
+        offer.callbackData = data();
+        bytes memory ratifierData = abi.encode(root, uint256(0), new bytes32[](0));
+        assertWrappedTake(offer, ratifierData, 1e18, ISetterRatifier.InvalidProof.selector);
+    }
+
+    function testPriceRatifierV1() public {
+        PriceRatifierV1 ratifier = new PriceRatifierV1(address(midnight));
+        wrapper = new MakerCallbackDataRatifier(address(ratifier));
+        Offer memory offer = makerOffer(1e18);
+        bytes32 root = HashLib.hashPriceRatifierV1Offer(offer, borrower);
+        vm.prank(lender);
+        ratifier.setIsRootRatified(lender, root, true);
+        bytes memory ratifierData = abi.encode(root, uint256(0), new bytes32[](0), borrower);
+
+        offer.callbackData = data();
+        offer.tick--;
+        vm.expectRevert(IPriceRatifierV1.InvalidProof.selector);
+        wrapper.isRatified(offer, ratifierData, borrower);
+        offer.tick++;
+
+        assertWrappedTake(offer, ratifierData, 1e18, IPriceRatifierV1.InvalidProof.selector);
+    }
+
+    function testRateRatifierV1() public {
+        RateRatifierV1 ratifier = new RateRatifierV1(address(midnight));
+        wrapper = new MakerCallbackDataRatifier(address(ratifier));
+        Offer memory offer = makerOffer(1e18);
+        offer.tick = MAX_TICK / 2 + 1;
+        uint256 rate = 1e12;
+        bytes32 root = HashLib.hashRateRatifierV1Offer(offer, rate, borrower);
+        vm.prank(lender);
+        ratifier.setIsRootRatified(lender, root, true);
+        bytes memory ratifierData = abi.encode(root, uint256(0), new bytes32[](0), rate, borrower);
+
+        offer.callbackData = data();
+        vm.expectRevert(IRateRatifierV1.UnauthorizedTaker.selector);
+        wrapper.isRatified(offer, ratifierData, otherLender);
+        // Rate leaves bind the rate rather than the tick. The lower tick still meets the rate bound.
+        offer.tick = MAX_TICK / 2;
+
+        assertWrappedTake(offer, ratifierData, 0.5e18, IRateRatifierV1.InvalidProof.selector);
+    }
+
+    function assertWrappedTake(
+        Offer memory offer,
+        bytes memory ratifierData,
+        uint256 expectedAssets,
+        bytes4 invalidProof
+    ) internal {
+        assertEq(wrapper.isRatified(offer, ratifierData, borrower), CALLBACK_SUCCESS);
+        offer.callbackData = abi.encode(abi.encode(params, price / 2), abi.encode(address(swapper), hex""));
+        vm.expectRevert(invalidProof);
+        wrapper.isRatified(offer, ratifierData, borrower);
+
+        uint256 sourceAssets = expectedAssets * ORACLE_PRICE_SCALE / price;
+        supply(sourceAssets);
+        configureRoute(sourceAssets, expectedAssets);
+        offer.callbackData = data();
+        vm.prank(lender);
+        midnight.setIsAuthorized(address(wrapper), true, lender);
+        collateralize(market, borrower, offer.maxUnits);
+        vm.prank(borrower);
+        (uint256 buyerAssets, uint256 sellerAssets) =
+            midnight.take(offer, ratifierData, offer.maxUnits, borrower, borrower, address(0), hex"");
+        assertEq(buyerAssets, expectedAssets);
+        assertEq(tokenOut.balanceOf(borrower), sellerAssets);
+        assertRouteCleared();
     }
 }
