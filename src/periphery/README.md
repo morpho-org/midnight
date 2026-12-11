@@ -2,6 +2,19 @@ This folder contains optional helpers for interacting with Midnight.
 
 ## Contracts
 
+### `BlueSwapAndTake` (proof of concept)
+
+The borrower calls `fill` to take a lender's buy offer. The lender does not use a Midnight callback, and the Blue supply position stays in the lender's account until the fill.
+The lender authorizes `BlueSwapAndTake` on Blue, authorizes the ordinary `EcrecoverRatifier` on Midnight, and approves Midnight to spend the Midnight loan token.
+The borrower authorizes `BlueSwapAndTake` on Midnight. Neither party needs a smart account.
+
+The offer has a zero callback. Its signed `callbackData` specifies the `BlueSwapAndTake` address, the Blue market, and the minimum exchange price.
+The borrower supplies the swapper and route separately. The contract withdraws from Blue, swaps, delivers the output to the lender, and calls `take` with the borrower as taker. Midnight sends the proceeds to the borrower's chosen receiver, then calls the borrower's optional `onSell` callback with the supplied data.
+If the loan tokens match and the signed price is 1:1, the borrower can pass a zero swapper to withdraw directly from Blue to the lender.
+`buyerAssetsBound` quotes the available Blue funding in Midnight loan-token units, rounded down at the signed price. It does not check the offer or the swap route.
+If the swap or take fails, the whole fill reverts. The lender's existing loan-token balance cannot make up a short swap.
+A direct `Midnight.take` can still fill the signed offer from the lender's wallet if it holds enough loan tokens. That path does not withdraw from Blue.
+
 ### `BlueBuyCallback`
 
 A buy callback that uses liquidity supplied on Morpho Blue.
