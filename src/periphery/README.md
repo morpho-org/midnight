@@ -65,7 +65,7 @@ Anyone can route the queue's balance to tokens oldest first. Excess payments sta
 
 An ERC-20 claim on a settlement that can be used as Midnight collateral.
 Anyone can mint to the current beneficiary, up to the token's remaining borrow power, or use `mintAndRedeem` to cash out that capacity to the beneficiary instead.
-A holder can redeem their own tokens. Anyone can also redeem for the current beneficiary, unless that beneficiary is Midnight. Proceeds always go to the holder whose tokens are burned.
+A holder can redeem their own tokens. Anyone can also redeem for another holder, except Midnight. Proceeds always go to the holder whose tokens are burned.
 Changing the beneficiary does not move balances or remove whitelisting.
 Only whitelisted accounts can receive nonzero transfers. Tokens redeem one for one, first come, first served while funded.
 Midnight and the token itself are always whitelisted. Minting whitelists the beneficiary on that token only, unless the queue already allows the account.

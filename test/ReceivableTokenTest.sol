@@ -365,8 +365,9 @@ contract ReceivableTokenTest is BaseTest {
         vm.prank(beneficiary);
         token.transfer(lender, 1);
 
+        vm.expectEmit(address(token));
+        emit IReceivableToken.Redeem(stranger, lender, 1);
         vm.prank(stranger);
-        vm.expectRevert(IReceivableToken.Unauthorized.selector);
         token.redeem(1, lender);
 
         vm.expectEmit(address(token));
@@ -376,9 +377,10 @@ contract ReceivableTokenTest is BaseTest {
         vm.prank(stranger);
         token.redeem(1, beneficiary);
 
-        assertEq(token.balanceOf(lender), 1);
+        assertEq(token.balanceOf(lender), 0);
         assertEq(token.balanceOf(beneficiary), 0);
         assertEq(token.balanceOf(stranger), 0);
+        assertEq(loanToken.balanceOf(lender), 10 * BORROW_POWER + 1);
         assertEq(loanToken.balanceOf(beneficiary), 1);
         assertEq(loanToken.balanceOf(stranger), 0);
     }

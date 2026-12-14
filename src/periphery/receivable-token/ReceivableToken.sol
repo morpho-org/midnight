@@ -24,8 +24,7 @@ import {IReceivableToken} from "./interfaces/IReceivableToken.sol";
 /// REDEMPTIONS
 /// @dev Tokens redeem one for one, first come, first served: if the receipts fall short, the last holders to redeem
 /// bear the shortfall.
-/// @dev Holders can redeem their own tokens. Anyone can redeem the current beneficiary's tokens for them, except
-/// when Midnight is the beneficiary. Proceeds always go to the account whose tokens are burned.
+/// @dev Anyone can redeem for a holder other than Midnight. Proceeds always go to the holder whose tokens are burned.
 ///
 /// HOLDERS
 /// @dev Midnight and this contract are always whitelisted. The queue's whitelist applies to all its tokens.
@@ -122,10 +121,7 @@ contract ReceivableToken is IReceivableToken {
 
     /// @dev Burns `amount` tokens of `onBehalf` and sends `amount` assets to `onBehalf`.
     function redeem(uint256 amount, address onBehalf) external {
-        require(
-            msg.sender == onBehalf || (onBehalf != midnight && onBehalf == IReceivableQueue(queue).beneficiary()),
-            Unauthorized()
-        );
+        require(msg.sender == onBehalf || onBehalf != midnight, Unauthorized());
         _redeem(amount, onBehalf);
     }
 
