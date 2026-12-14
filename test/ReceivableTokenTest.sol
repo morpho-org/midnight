@@ -233,12 +233,7 @@ contract ReceivableTokenTest is BaseTest {
         _mint(1);
     }
 
-    function testOperatorMintAndRevocation() public {
-        vm.expectEmit(address(queue));
-        emit IReceivableQueue.SetIsAuthorized(beneficiary, stranger, true);
-        vm.prank(beneficiary);
-        queue.setIsAuthorized(stranger, true);
-
+    function testMintByStranger() public {
         vm.expectEmit(address(token));
         emit IReceivableToken.Whitelist(beneficiary, stranger);
         vm.expectEmit(address(token));
@@ -249,28 +244,13 @@ contract ReceivableTokenTest is BaseTest {
         assertEq(token.balanceOf(stranger), 0);
         assertTrue(token.isWhitelisted(beneficiary));
         assertFalse(token.isWhitelisted(stranger));
-
-        vm.expectEmit(address(queue));
-        emit IReceivableQueue.SetIsAuthorized(beneficiary, stranger, false);
-        vm.prank(beneficiary);
-        queue.setIsAuthorized(stranger, false);
-        vm.prank(stranger);
-        vm.expectRevert(IReceivableToken.NotBeneficiary.selector);
-        token.mint(1);
     }
 
     function testBeneficiaryChangeAppliesToExistingToken() public {
         _mint(1);
-        vm.prank(beneficiary);
-        queue.setIsAuthorized(lender, true);
         vm.prank(owner);
         queue.setBeneficiary(stranger);
 
-        vm.expectRevert(IReceivableToken.NotBeneficiary.selector);
-        _mint(1);
-        vm.prank(lender);
-        vm.expectRevert(IReceivableToken.NotBeneficiary.selector);
-        token.mint(1);
         assertEq(token.balanceOf(beneficiary), 1);
         assertTrue(token.isWhitelisted(beneficiary));
         assertFalse(token.isWhitelisted(stranger));
@@ -279,8 +259,8 @@ contract ReceivableTokenTest is BaseTest {
         vm.expectRevert(IReceivableToken.ExceedsReceivables.selector);
         token.mint(BORROW_POWER);
 
-        vm.prank(stranger);
-        token.mint(BORROW_POWER - 1);
+        _mint(BORROW_POWER - 1);
+        assertEq(token.balanceOf(beneficiary), 1);
         assertEq(token.balanceOf(stranger), BORROW_POWER - 1);
         assertTrue(token.isWhitelisted(stranger));
     }
@@ -289,7 +269,7 @@ contract ReceivableTokenTest is BaseTest {
         _mint(BORROW_POWER);
         _pay(BORROW_POWER + 1);
         vm.prank(beneficiary);
-        token.redeem(BORROW_POWER, beneficiary, beneficiary);
+        token.redeem(BORROW_POWER, beneficiary);
         assertEq(token.cash(), 0, "token funded only up to borrow power");
         assertEq(loanToken.balanceOf(address(queue)), 1, "excess receipts stay in the queue");
         vm.expectRevert(IReceivableToken.ExceedsReceivables.selector);
@@ -297,27 +277,13 @@ contract ReceivableTokenTest is BaseTest {
     }
 
     function testMintOnAnotherQueue() public {
-        vm.prank(otherBeneficiary);
+        vm.prank(beneficiary);
         otherToken.mint(OTHER_BORROW_POWER);
         assertEq(otherToken.balanceOf(otherBeneficiary), OTHER_BORROW_POWER, "balance");
 
         vm.prank(beneficiary);
-        vm.expectRevert(IReceivableToken.NotBeneficiary.selector);
+        vm.expectRevert(IReceivableToken.ExceedsReceivables.selector);
         otherToken.mint(1);
-    }
-
-    function testOnlyBeneficiaryCanMintEvenIfCallerIsWhitelisted() public {
-        vm.startPrank(lender);
-        vm.expectRevert(IReceivableToken.NotBeneficiary.selector);
-        token.mint(1);
-        vm.expectRevert(IReceivableToken.NotBeneficiary.selector);
-        token.mintAndRedeem(1, lender);
-        vm.stopPrank();
-
-        vm.prank(stranger);
-        vm.expectRevert(IReceivableToken.NotBeneficiary.selector);
-        token.mint(0);
-        assertFalse(token.isWhitelisted(stranger), "stranger not whitelisted");
     }
 
     /// EXCESS RECEIPTS ///
@@ -327,39 +293,38 @@ contract ReceivableTokenTest is BaseTest {
         _pay(500e18);
 
         vm.prank(beneficiary);
-        token.mintAndRedeem(200e18, stranger);
-        assertEq(loanToken.balanceOf(stranger), 200e18, "extracted");
+        token.mintAndRedeem(200e18);
+        assertEq(loanToken.balanceOf(beneficiary), 200e18, "extracted");
         assertEq(token.minted(), 500e18, "minted");
         assertEq(token.cash(), 300e18, "cash still backs the outstanding tokens");
         assertEq(token.totalSupply(), 300e18, "supply");
 
         vm.prank(beneficiary);
         vm.expectRevert(IReceivableToken.InsufficientCash.selector);
-        token.mintAndRedeem(300e18 + 1, stranger);
+        token.mintAndRedeem(300e18 + 1);
         assertEq(token.minted(), 500e18, "failed redemption does not use minting capacity");
 
         // Beyond the cash held, minting works but redeeming waits for the receipts.
         _mint(300e18);
         vm.prank(beneficiary);
         vm.expectRevert(IReceivableToken.InsufficientCash.selector);
-        token.redeem(300e18 + 1, beneficiary, beneficiary);
+        token.redeem(300e18 + 1, beneficiary);
     }
 
-    function testOperatorMintAndRedeem() public {
+    function testMintAndRedeemByStranger() public {
         _mint(1);
         _pay(2);
-        vm.prank(beneficiary);
-        queue.setIsAuthorized(stranger, true);
 
         vm.expectEmit(address(token));
-        emit IReceivableToken.Redeem(stranger, beneficiary, stranger, 1);
+        emit IReceivableToken.Redeem(stranger, beneficiary, 1);
         vm.prank(stranger);
-        token.mintAndRedeem(1, stranger);
+        token.mintAndRedeem(1);
 
         assertEq(token.balanceOf(beneficiary), 1);
         assertEq(token.balanceOf(stranger), 0);
         assertEq(token.minted(), 2);
-        assertEq(loanToken.balanceOf(stranger), 1);
+        assertEq(loanToken.balanceOf(beneficiary), 1);
+        assertEq(loanToken.balanceOf(stranger), 0);
     }
 
     /// REDEEM ///
@@ -374,9 +339,9 @@ contract ReceivableTokenTest is BaseTest {
         vm.expectEmit(address(token));
         emit IReceivableToken.Transfer(lender, address(0), amount);
         vm.expectEmit(address(token));
-        emit IReceivableToken.Redeem(lender, lender, lender, amount);
+        emit IReceivableToken.Redeem(lender, lender, amount);
         vm.prank(lender);
-        token.redeem(amount, lender, lender);
+        token.redeem(amount, lender);
 
         assertEq(loanToken.balanceOf(lender), 10 * BORROW_POWER + amount, "lender cash");
         assertEq(token.totalSupply(), 0, "supply");
@@ -388,9 +353,9 @@ contract ReceivableTokenTest is BaseTest {
         _pay(60e18);
         vm.prank(beneficiary);
         vm.expectRevert(IReceivableToken.InsufficientCash.selector);
-        token.redeem(60e18 + 1, beneficiary, beneficiary);
+        token.redeem(60e18 + 1, beneficiary);
         vm.prank(beneficiary);
-        token.redeem(60e18, beneficiary, beneficiary);
+        token.redeem(60e18, beneficiary);
         assertEq(loanToken.balanceOf(beneficiary), 60e18, "cash");
     }
 
@@ -398,30 +363,24 @@ contract ReceivableTokenTest is BaseTest {
         _mint(2);
         _pay(2);
         vm.prank(beneficiary);
-        token.transfer(lender, 2);
+        token.transfer(lender, 1);
 
         vm.prank(stranger);
         vm.expectRevert(IReceivableToken.Unauthorized.selector);
-        token.redeem(1, lender, stranger);
+        token.redeem(1, lender);
 
-        vm.prank(lender);
-        queue.setIsAuthorized(stranger, true);
         vm.expectEmit(address(token));
-        emit IReceivableToken.Transfer(lender, address(0), 1);
+        emit IReceivableToken.Transfer(beneficiary, address(0), 1);
         vm.expectEmit(address(token));
-        emit IReceivableToken.Redeem(stranger, lender, stranger, 1);
+        emit IReceivableToken.Redeem(stranger, beneficiary, 1);
         vm.prank(stranger);
-        token.redeem(1, lender, stranger);
+        token.redeem(1, beneficiary);
 
         assertEq(token.balanceOf(lender), 1);
+        assertEq(token.balanceOf(beneficiary), 0);
         assertEq(token.balanceOf(stranger), 0);
-        assertEq(loanToken.balanceOf(stranger), 1);
-
-        vm.prank(lender);
-        queue.setIsAuthorized(stranger, false);
-        vm.prank(stranger);
-        vm.expectRevert(IReceivableToken.Unauthorized.selector);
-        token.redeem(1, lender, stranger);
+        assertEq(loanToken.balanceOf(beneficiary), 1);
+        assertEq(loanToken.balanceOf(stranger), 0);
     }
 
     function testRedeemInsufficientBalance() public {
@@ -429,7 +388,7 @@ contract ReceivableTokenTest is BaseTest {
         _pay(2);
         vm.prank(beneficiary);
         vm.expectRevert(IReceivableToken.InsufficientBalance.selector);
-        token.redeem(2, beneficiary, beneficiary);
+        token.redeem(2, beneficiary);
     }
 
     /// WHITELIST ///
@@ -798,6 +757,24 @@ contract ReceivableTokenTest is BaseTest {
         assertEq(token.balanceOf(beneficiary), collateral, "borrower got the tokens back");
     }
 
+    function testCannotRedeemMidnightCollateralEvenIfMidnightIsBeneficiary() public {
+        Market memory market = _market();
+        _mint(1);
+        _pay(1);
+        vm.prank(beneficiary);
+        midnight.supplyCollateral(market, 0, 1, beneficiary);
+        vm.prank(owner);
+        queue.setBeneficiary(address(midnight));
+
+        vm.prank(stranger);
+        vm.expectRevert(IReceivableToken.Unauthorized.selector);
+        token.redeem(1, address(midnight));
+
+        vm.prank(beneficiary);
+        midnight.withdrawCollateral(market, 0, 1, beneficiary, beneficiary);
+        assertEq(token.balanceOf(beneficiary), 1);
+    }
+
     function testZeroValueLiquidationToAnyReceiver() public {
         Market memory market = _market(LLTV);
         bytes32 id = toId(market);
@@ -858,7 +835,7 @@ contract ReceivableTokenTest is BaseTest {
         assertEq(midnight.debt(id, beneficiary), 0, "debt repaid");
 
         vm.prank(liquidator);
-        token.redeem(seized, liquidator, liquidator);
+        token.redeem(seized, liquidator);
         assertEq(loanToken.balanceOf(liquidator), units, "liquidator cash");
         assertEq(midnight.withdrawable(id), units, "lender can withdraw");
     }

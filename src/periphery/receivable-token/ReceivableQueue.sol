@@ -21,7 +21,6 @@ contract ReceivableQueue is IReceivableQueue {
     string public name;
     string public symbol;
     mapping(address account => bool) public isWhitelisted;
-    mapping(address account => mapping(address operator => bool)) public isAuthorized;
 
     uint256 public nextNonce;
     uint256 public deficit;
@@ -55,7 +54,7 @@ contract ReceivableQueue is IReceivableQueue {
         emit SetOwner(newOwner, msg.sender);
     }
 
-    /// @dev Changes who can mint the remaining capacity of this queue's tokens.
+    /// @dev Changes who receives newly minted tokens and their proceeds from `mintAndRedeem`.
     function setBeneficiary(address newBeneficiary) external {
         require(msg.sender == owner, NotOwner());
         beneficiary = newBeneficiary;
@@ -67,12 +66,6 @@ contract ReceivableQueue is IReceivableQueue {
         require(msg.sender == owner, NotOwner());
         isWhitelisted[account] = true;
         emit Whitelist(account, msg.sender);
-    }
-
-    /// @dev Authorizes or revokes an operator for the caller across this queue's tokens.
-    function setIsAuthorized(address operator, bool newIsAuthorized) external {
-        isAuthorized[msg.sender][operator] = newIsAuthorized;
-        emit SetIsAuthorized(msg.sender, operator, newIsAuthorized);
     }
 
     /// @dev Anyone can relay a signed report. Negative amounts reduce the capacity of future tokens, not existing ones.

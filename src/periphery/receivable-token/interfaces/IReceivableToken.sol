@@ -13,7 +13,6 @@ interface IReceivableToken is IERC20, ILiquidateCallback, IRepayCallback {
     error InsufficientCash();
     error InvalidLiquidation();
     error InvalidRepayment();
-    error NotBeneficiary();
     error NotMidnight();
     error NotQueue();
     error NotWhitelisted();
@@ -27,7 +26,7 @@ interface IReceivableToken is IERC20, ILiquidateCallback, IRepayCallback {
     event Initialize(uint256 borrowPower, uint256 nonce, string name, string symbol);
     event Whitelist(address indexed account, address indexed caller);
     event Mint(address indexed caller, address indexed beneficiary, uint256 amount);
-    event Redeem(address indexed caller, address indexed onBehalf, address indexed receiver, uint256 amount);
+    event Redeem(address indexed caller, address indexed onBehalf, uint256 amount);
     event RedeemSeized(address indexed caller, bytes32 indexed id, address indexed borrower, uint256 amount, uint256 repaidUnits);
     event RedeemRepaid(bytes32 indexed id, address indexed onBehalf, uint256 units);
 
@@ -51,7 +50,7 @@ interface IReceivableToken is IERC20, ILiquidateCallback, IRepayCallback {
     /// FUNCTIONS ///
     function initialize(uint256 borrowPower, uint256 nonce) external;
     function mint(uint256 amount) external;
-    function mintAndRedeem(uint256 amount, address receiver) external;
-    function redeem(uint256 amount, address onBehalf, address receiver) external;
+    function mintAndRedeem(uint256 amount) external;
+    function redeem(uint256 amount, address onBehalf) external;
     // forgefmt: disable-end
 }
