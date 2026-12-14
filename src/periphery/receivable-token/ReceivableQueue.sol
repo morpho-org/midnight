@@ -54,7 +54,7 @@ contract ReceivableQueue is IReceivableQueue {
         emit SetOwner(newOwner, msg.sender);
     }
 
-    /// @dev Changes who receives newly minted tokens and their proceeds from `mintAndRedeem`.
+    /// @dev Changes who receives newly minted tokens.
     function setBeneficiary(address newBeneficiary) external {
         require(msg.sender == owner, NotOwner());
         beneficiary = newBeneficiary;

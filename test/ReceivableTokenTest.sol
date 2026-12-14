@@ -288,43 +288,23 @@ contract ReceivableTokenTest is BaseTest {
 
     /// EXCESS RECEIPTS ///
 
-    function testMintAndRedeem() public {
+    function testMintThenRedeem() public {
         _mint(300e18);
         _pay(500e18);
 
+        _mint(200e18);
         vm.prank(beneficiary);
-        token.mintAndRedeem(200e18);
+        token.redeem(200e18, beneficiary);
         assertEq(loanToken.balanceOf(beneficiary), 200e18, "extracted");
         assertEq(token.minted(), 500e18, "minted");
         assertEq(token.cash(), 300e18, "cash still backs the outstanding tokens");
         assertEq(token.totalSupply(), 300e18, "supply");
-
-        vm.prank(beneficiary);
-        vm.expectRevert(IReceivableToken.InsufficientCash.selector);
-        token.mintAndRedeem(300e18 + 1);
-        assertEq(token.minted(), 500e18, "failed redemption does not use minting capacity");
 
         // Beyond the cash held, minting works but redeeming waits for the receipts.
         _mint(300e18);
         vm.prank(beneficiary);
         vm.expectRevert(IReceivableToken.InsufficientCash.selector);
         token.redeem(300e18 + 1, beneficiary);
-    }
-
-    function testMintAndRedeemByStranger() public {
-        _mint(1);
-        _pay(2);
-
-        vm.expectEmit(address(token));
-        emit IReceivableToken.Redeem(stranger, beneficiary, 1);
-        vm.prank(stranger);
-        token.mintAndRedeem(1);
-
-        assertEq(token.balanceOf(beneficiary), 1);
-        assertEq(token.balanceOf(stranger), 0);
-        assertEq(token.minted(), 2);
-        assertEq(loanToken.balanceOf(beneficiary), 1);
-        assertEq(loanToken.balanceOf(stranger), 0);
     }
 
     /// REDEEM ///

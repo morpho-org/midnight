@@ -18,8 +18,7 @@ import {IReceivableToken} from "./interfaces/IReceivableToken.sol";
 ///
 /// REPORT
 /// @dev The queue verifies the signed report and fixes this token's borrow power after deducting any
-/// carried deficit. Anyone can mint to the current beneficiary, up to that borrow power, or mint and redeem to
-/// send the proceeds directly to the beneficiary.
+/// carried deficit. Anyone can mint to the current beneficiary, up to that borrow power.
 ///
 /// REDEMPTIONS
 /// @dev Tokens redeem one for one, first come, first served: if the receipts fall short, the last holders to redeem
@@ -108,13 +107,19 @@ contract ReceivableToken is IReceivableToken {
 
     /// @dev Mints `amount` tokens to the current beneficiary, within the fixed borrow power, and whitelists them.
     function mint(uint256 amount) external {
-        _mint(amount);
-    }
+        IReceivableQueue receivableQueue = IReceivableQueue(queue);
+        address beneficiary = receivableQueue.beneficiary();
+        require(amount <= borrowPower - minted, ExceedsReceivables());
+        minted += amount;
 
-    /// @dev Mints `amount` tokens to the current beneficiary and redeems them for assets sent to that beneficiary.
-    function mintAndRedeem(uint256 amount) external {
-        address beneficiary = _mint(amount);
-        _redeem(amount, beneficiary);
+        if (!_mintWhitelisted[beneficiary] && !receivableQueue.isWhitelisted(beneficiary)) {
+            _mintWhitelisted[beneficiary] = true;
+            emit Whitelist(beneficiary, msg.sender);
+        }
+        emit Mint(msg.sender, beneficiary, amount);
+
+        _credit(beneficiary, amount);
+        emit Transfer(address(0), beneficiary, amount);
     }
 
     /// HOLDER FUNCTIONS ///
@@ -122,7 +127,11 @@ contract ReceivableToken is IReceivableToken {
     /// @dev Burns `amount` tokens of `onBehalf` and sends `amount` assets to `onBehalf`.
     function redeem(uint256 amount, address onBehalf) external {
         require(msg.sender == onBehalf || onBehalf != midnight, Unauthorized());
-        _redeem(amount, onBehalf);
+        require(amount <= cash(), InsufficientCash());
+        _debit(onBehalf, amount);
+        emit Transfer(onBehalf, address(0), amount);
+        emit Redeem(msg.sender, onBehalf, amount);
+        SafeTransferLib.safeTransfer(asset, onBehalf, amount);
     }
 
     /// LIQUIDATE CALLBACK ///
@@ -218,30 +227,6 @@ contract ReceivableToken is IReceivableToken {
     }
 
     /// HELPERS ///
-
-    function _mint(uint256 amount) internal returns (address beneficiary) {
-        IReceivableQueue receivableQueue = IReceivableQueue(queue);
-        beneficiary = receivableQueue.beneficiary();
-        require(amount <= borrowPower - minted, ExceedsReceivables());
-        minted += amount;
-
-        if (!_mintWhitelisted[beneficiary] && !receivableQueue.isWhitelisted(beneficiary)) {
-            _mintWhitelisted[beneficiary] = true;
-            emit Whitelist(beneficiary, msg.sender);
-        }
-        emit Mint(msg.sender, beneficiary, amount);
-
-        _credit(beneficiary, amount);
-        emit Transfer(address(0), beneficiary, amount);
-    }
-
-    function _redeem(uint256 amount, address onBehalf) internal {
-        require(amount <= cash(), InsufficientCash());
-        _debit(onBehalf, amount);
-        emit Transfer(onBehalf, address(0), amount);
-        emit Redeem(msg.sender, onBehalf, amount);
-        SafeTransferLib.safeTransfer(asset, onBehalf, amount);
-    }
 
     function _toString(uint256 value) internal pure returns (string memory) {
         uint256 digits = 1;

@@ -50,7 +50,6 @@ interface IReceivableToken is IERC20, ILiquidateCallback, IRepayCallback {
     /// FUNCTIONS ///
     function initialize(uint256 borrowPower, uint256 nonce) external;
     function mint(uint256 amount) external;
-    function mintAndRedeem(uint256 amount) external;
     function redeem(uint256 amount, address onBehalf) external;
     // forgefmt: disable-end
 }
