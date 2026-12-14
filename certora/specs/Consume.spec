@@ -19,7 +19,7 @@ methods {
     // Deterministic TickLib.tickToPrice summary to be able to reference the price in the rules.
     function TickLib.tickToPrice(uint256 tick) internal returns (uint256) => summaryTickToPrice(tick);
 
-    // mulDiv is a deterministic ghost; the rules below assume only the MulDiv.spec facts they need, via MulDivAxioms.spec.
+    // Assume that these functions don't revert, which is justified since this file doesn't look at reverting paths.
     function UtilsLib.mulDivDown(uint256 x, uint256 y, uint256 d) internal returns (uint256) => require_uint256(ghostMulDivDown(x, y, d));
     function UtilsLib.mulDivUp(uint256 x, uint256 y, uint256 d) internal returns (uint256) => require_uint256(ghostMulDivUp(x, y, d));
 }
