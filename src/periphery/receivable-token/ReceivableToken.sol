@@ -18,8 +18,8 @@ import {IReceivableToken} from "./interfaces/IReceivableToken.sol";
 ///
 /// REPORT
 /// @dev The queue verifies the signed report and fixes this token's borrow power after deducting any
-/// carried deficit. Only the queue's current beneficiary can mint, up to that borrow power. They can mint and redeem
-/// to collect the portion they did not use as collateral.
+/// carried deficit. The queue's current beneficiary or its operators can mint to the beneficiary, up to that borrow
+/// power. They can mint and redeem to collect the portion not used as collateral.
 ///
 /// REDEMPTIONS
 /// @dev Tokens redeem one for one, first come, first served: if the receipts fall short, the last holders to redeem
@@ -27,7 +27,7 @@ import {IReceivableToken} from "./interfaces/IReceivableToken.sol";
 ///
 /// HOLDERS
 /// @dev Midnight and this contract are always whitelisted. The queue's whitelist applies to all its tokens.
-/// Minting as the beneficiary also whitelists the minter on this token. Whitelisting is permanent.
+/// Minting also whitelists the beneficiary on this token. Whitelisting is permanent.
 /// @dev Only whitelisted accounts can receive tokens. Zero-value transfers to any account succeed, so a liquidation
 /// that only realizes bad debt works with any receiver.
 /// @dev Midnight, set by the factory, is always whitelisted, so nothing can freeze the tokens supplied as
@@ -62,6 +62,9 @@ import {IReceivableToken} from "./interfaces/IReceivableToken.sol";
 /// settlements, and the payer to pay settlements. First check
 /// `isReceivableToken(token)` on the expected factory, then verify that `IReceivableQueue(token.queue()).signer()`
 /// is the expected signer.
+/// @dev Operators can redeem the authorizing account's tokens to any receiver. The current beneficiary's operators
+/// can also mint and redeem to any receiver. After a beneficiary change, they can only mint if authorized by the new
+/// beneficiary; existing redemption permissions for the former beneficiary's own tokens are unchanged.
 contract ReceivableToken is IReceivableToken {
     /// STORAGE ///
     address public immutable queue;
@@ -105,22 +108,23 @@ contract ReceivableToken is IReceivableToken {
 
     /// MINTER FUNCTIONS ///
 
-    /// @dev Mints `amount` tokens to the current beneficiary, within the fixed borrow power, and whitelists the caller.
+    /// @dev Mints `amount` tokens to the current beneficiary, within the fixed borrow power, and whitelists it.
     function mint(uint256 amount) external {
         _mint(amount);
     }
 
     /// @dev Mints `amount` tokens to the current beneficiary and redeems them for assets sent to `receiver`.
     function mintAndRedeem(uint256 amount, address receiver) external {
-        _mint(amount);
-        _redeem(amount, receiver);
+        address beneficiary = _mint(amount);
+        _redeem(amount, beneficiary, receiver);
     }
 
     /// HOLDER FUNCTIONS ///
 
-    /// @dev Burns `amount` tokens of the caller and sends `amount` assets to `receiver`.
-    function redeem(uint256 amount, address receiver) external {
-        _redeem(amount, receiver);
+    /// @dev Burns `amount` tokens of `onBehalf` and sends `amount` assets to `receiver`.
+    function redeem(uint256 amount, address onBehalf, address receiver) external {
+        require(msg.sender == onBehalf || IReceivableQueue(queue).isAuthorized(onBehalf, msg.sender), Unauthorized());
+        _redeem(amount, onBehalf, receiver);
     }
 
     /// LIQUIDATE CALLBACK ///
@@ -217,26 +221,28 @@ contract ReceivableToken is IReceivableToken {
 
     /// HELPERS ///
 
-    function _mint(uint256 amount) internal {
-        require(msg.sender == IReceivableQueue(queue).beneficiary(), NotBeneficiary());
+    function _mint(uint256 amount) internal returns (address beneficiary) {
+        IReceivableQueue receivableQueue = IReceivableQueue(queue);
+        beneficiary = receivableQueue.beneficiary();
+        require(msg.sender == beneficiary || receivableQueue.isAuthorized(beneficiary, msg.sender), NotBeneficiary());
         require(amount <= borrowPower - minted, ExceedsReceivables());
         minted += amount;
 
-        if (!_mintWhitelisted[msg.sender] && !IReceivableQueue(queue).isWhitelisted(msg.sender)) {
-            _mintWhitelisted[msg.sender] = true;
-            emit Whitelist(msg.sender, msg.sender);
+        if (!_mintWhitelisted[beneficiary] && !receivableQueue.isWhitelisted(beneficiary)) {
+            _mintWhitelisted[beneficiary] = true;
+            emit Whitelist(beneficiary, msg.sender);
         }
-        emit Mint(msg.sender, amount);
+        emit Mint(msg.sender, beneficiary, amount);
 
-        _credit(msg.sender, amount);
-        emit Transfer(address(0), msg.sender, amount);
+        _credit(beneficiary, amount);
+        emit Transfer(address(0), beneficiary, amount);
     }
 
-    function _redeem(uint256 amount, address receiver) internal {
+    function _redeem(uint256 amount, address onBehalf, address receiver) internal {
         require(amount <= cash(), InsufficientCash());
-        _debit(msg.sender, amount);
-        emit Transfer(msg.sender, address(0), amount);
-        emit Redeem(msg.sender, receiver, amount);
+        _debit(onBehalf, amount);
+        emit Transfer(onBehalf, address(0), amount);
+        emit Redeem(msg.sender, onBehalf, receiver, amount);
         SafeTransferLib.safeTransfer(asset, receiver, amount);
     }
 

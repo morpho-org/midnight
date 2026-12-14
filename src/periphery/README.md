@@ -64,8 +64,9 @@ Anyone can route the queue's balance to tokens oldest first. Excess payments sta
 ### `ReceivableToken`
 
 An ERC-20 claim on a settlement that can be used as Midnight collateral.
-Only the queue's current beneficiary can mint, up to the token's remaining borrow power, including on tokens created before a beneficiary change.
-The beneficiary can use `mintAndRedeem` to collect funds they did not borrow against. Changing the beneficiary does not move existing balances or remove whitelisting.
+The queue's current beneficiary and its authorized operators can mint to the beneficiary, up to the token's remaining borrow power.
+Any account can grant or revoke an operator on the queue with `setIsAuthorized`. An operator can redeem that account's tokens to any receiver, and a current beneficiary's operator can also use `mintAndRedeem` to direct newly minted proceeds to any receiver.
+Changing the beneficiary switches whose operators can mint, without moving balances, removing whitelisting, or revoking operators' access to redeem the former beneficiary's own tokens.
 Only whitelisted accounts can receive nonzero transfers. Tokens redeem one for one, first come, first served while funded.
 Midnight and the token itself are always whitelisted. Minting whitelists the beneficiary on that token only, unless the queue already allows the account.
 On markets whose loan token is the asset, the token can redeem collateral during repayment or liquidation.
