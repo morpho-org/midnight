@@ -16,7 +16,6 @@ methods {
     function isHealthy(Midnight.Market memory, bytes32, address) internal returns (bool) => NONDET;
     function settlementFee(bytes32, uint256) internal returns (uint256) => NONDET;
 
-    // Deterministic TickLib.tickToPrice summary to be able to reference the price in the rules.
     function TickLib.tickToPrice(uint256 tick) internal returns (uint256) => summaryTickToPrice(tick);
 
     // Assume that these functions don't revert, which is justified since this file doesn't look at reverting paths.
@@ -26,6 +25,7 @@ methods {
 
 definition WAD() returns uint256 = 10 ^ 18;
 
+// Model tickToPrice as deterministic and non-reverting since this file doesn't look at reverting paths.
 persistent ghost summaryTickToPrice(uint256) returns uint256;
 
 //  Only setConsumed and take can modify the consumed mapping.
@@ -121,22 +121,30 @@ rule takeConsumedAtMaxUnchangedAssets(env e, Midnight.Offer offer, bytes ratifie
     assert consumedBefore >= offer.maxAssets => consumed(offer.maker, offer.group) == consumedBefore;
 }
 
-// A fully-consumed offer in units mode only allows no-op takes.
-rule fullyConsumedOfferRevertsOnNonTrivialTake(env e, Midnight.Offer offer, bytes ratifierData, uint256 units, address taker, address receiver, address takerCallback, bytes takerCallbackData) {
+// A fully-consumed offer in units mode only allows takes of zero units and zero assets.
+rule fullyConsumedUnitsOfferOnlyAllowsZeroUnitsAndAssets(env e, Midnight.Offer offer, bytes ratifierData, uint256 units, address taker, address receiver, address takerCallback, bytes takerCallbackData) {
     require offer.maxAssets == 0;
 
     uint256 consumedBefore = consumed(offer.maker, offer.group);
 
-    require offer.maxUnits > 0 && consumedBefore >= offer.maxUnits, "assume the offer is fully consumed";
+    require consumedBefore >= offer.maxUnits, "assume the offer is fully consumed";
 
-    take(e, offer, ratifierData, units, taker, receiver, takerCallback, takerCallbackData);
+    uint256 buyerAssets;
+    uint256 sellerAssets;
+    buyerAssets, sellerAssets = take(e, offer, ratifierData, units, taker, receiver, takerCallback, takerCallbackData);
 
-    // If take does not revert, its input has to be zero.
     assert units == 0;
+
+    require forall mathint price. axiomMathMulDivDownZeroA(price, WAD()), "axiom";
+    require forall mathint price. axiomMathMulDivUpZeroA(price, WAD()), "axiom";
+
+    assert buyerAssets == 0;
+    assert sellerAssets == 0;
 }
 
 // A fully-consumed offer in assets mode only allows takes that add zero assets to consumed.
-rule fullyConsumedAssetsOfferOnlyAllowsZeroCountedAssets(env e, Midnight.Offer offer, bytes ratifierData, uint256 units, address taker, address receiver, address takerCallback, bytes takerCallbackData) {
+// The units taken must be worth less than one asset at the offer price, and worth zero for a sell offer.
+rule fullyConsumedAssetsOfferOnlyAllowsZeroRoundedAssets(env e, Midnight.Offer offer, bytes ratifierData, uint256 units, address taker, address receiver, address takerCallback, bytes takerCallbackData) {
     require offer.maxUnits == 0;
 
     uint256 consumedBefore = consumed(offer.maker, offer.group);
@@ -149,22 +157,10 @@ rule fullyConsumedAssetsOfferOnlyAllowsZeroCountedAssets(env e, Midnight.Offer o
 
     assert offer.buy => buyerAssets == 0;
     assert !offer.buy => sellerAssets == 0;
-}
-
-// A fully-consumed offer in assets mode only allows takes of units that are worth less than one asset at the offer price, and worth zero for a sell offer.
-// This rule has no counterpart in units mode: there, fullyConsumedOfferRevertsOnNonTrivialTake already shows that the units are zero.
-rule fullyConsumedAssetsOfferOnlyAllowsUnitsWorthLessThanOneAsset(env e, Midnight.Offer offer, bytes ratifierData, uint256 units, address taker, address receiver, address takerCallback, bytes takerCallbackData) {
-    require offer.maxUnits == 0;
-
-    uint256 consumedBefore = consumed(offer.maker, offer.group);
-
-    require consumedBefore >= offer.maxAssets, "assume the offer is fully consumed";
 
     uint256 offerPrice = summaryTickToPrice(offer.tick);
     require axiomMathMulDivDownTightBound(units, offerPrice, WAD()), "axiom";
     require axiomMathMulDivUpRoundsUp(units, offerPrice, WAD()), "axiom";
-
-    take(e, offer, ratifierData, units, taker, receiver, takerCallback, takerCallbackData);
 
     assert offer.buy => units * offerPrice < WAD();
     assert !offer.buy => units * offerPrice == 0;
