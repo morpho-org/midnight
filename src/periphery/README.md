@@ -55,6 +55,7 @@ Verifiers should check `isReceivableToken(token)` on the expected factory and th
 
 Receives payments at a fixed address. The owner is set at creation and can transfer ownership or change the beneficiary without changing where payments are sent.
 The owner can permanently allow an account to receive any current or future token from this queue. Transferring ownership leaves existing entries in place.
+The owner can batch whitelist calls with `multicall`, which preserves the caller and reverts the whole batch if any call fails.
 Anyone can call `submitReport` to relay a queue-bound signed report in nonce order.
 Negative amounts carry forward as a deficit; any remaining positive amount becomes the borrow power of a new token.
 The queue deploys and initializes the token with its borrow power and nonce in the same transaction, then registers it with the factory.
@@ -66,6 +67,7 @@ Anyone can route the queue's balance to tokens oldest first. Excess payments sta
 An ERC-20 claim on a settlement that can be used as Midnight collateral.
 Anyone can mint to the current beneficiary, up to the token's remaining borrow power.
 A holder can redeem their own tokens. Anyone can also redeem for another holder, except Midnight. Proceeds always go to the holder whose tokens are burned.
+When the token is funded, `multicall` can mint to the beneficiary and redeem for them in the same transaction.
 Changing the beneficiary does not move balances or remove whitelisting.
 Only whitelisted accounts can receive nonzero transfers. Tokens redeem one for one, first come, first served while funded.
 Midnight and the token itself are always whitelisted. Minting whitelists the beneficiary on that token only, unless the queue already allows the account.

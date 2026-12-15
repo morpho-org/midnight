@@ -307,6 +307,27 @@ contract ReceivableTokenTest is BaseTest {
         token.redeem(300e18 + 1, beneficiary);
     }
 
+    function testMulticallMintAndRedeem() public {
+        uint256 amount = 200e18;
+        _pay(amount);
+
+        bytes[] memory calls = new bytes[](2);
+        calls[0] = abi.encodeCall(IReceivableToken.mint, (amount));
+        calls[1] = abi.encodeCall(IReceivableToken.redeem, (amount, beneficiary));
+
+        vm.expectEmit(address(token));
+        emit IReceivableToken.Mint(stranger, beneficiary, amount);
+        vm.expectEmit(address(token));
+        emit IReceivableToken.Redeem(stranger, beneficiary, amount);
+        vm.prank(stranger);
+        token.multicall(calls);
+
+        assertEq(loanToken.balanceOf(beneficiary), amount);
+        assertEq(token.minted(), amount);
+        assertEq(token.cash(), 0);
+        assertEq(token.totalSupply(), 0);
+    }
+
     /// REDEEM ///
 
     function testRedeemAtFace(uint256 amount) public {

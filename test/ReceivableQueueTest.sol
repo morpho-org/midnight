@@ -128,6 +128,35 @@ contract ReceivableQueueTest is Test {
         assertTrue(queue.isWhitelisted(payer));
     }
 
+    function testMulticallWhitelist() public {
+        bytes[] memory calls = new bytes[](2);
+        calls[0] = abi.encodeCall(IReceivableQueue.whitelist, (beneficiary));
+        calls[1] = abi.encodeCall(IReceivableQueue.whitelist, (payer));
+
+        vm.expectEmit(address(queue));
+        emit IReceivableQueue.Whitelist(beneficiary, owner);
+        vm.expectEmit(address(queue));
+        emit IReceivableQueue.Whitelist(payer, owner);
+        vm.prank(owner);
+        queue.multicall(calls);
+
+        assertTrue(queue.isWhitelisted(beneficiary));
+        assertTrue(queue.isWhitelisted(payer));
+    }
+
+    function testMulticallRevertsAfterOwnerChange() public {
+        bytes[] memory calls = new bytes[](2);
+        calls[0] = abi.encodeCall(IReceivableQueue.setOwner, (stranger));
+        calls[1] = abi.encodeCall(IReceivableQueue.whitelist, (payer));
+
+        vm.prank(owner);
+        vm.expectRevert(IReceivableQueue.NotOwner.selector);
+        queue.multicall(calls);
+
+        assertEq(queue.owner(), owner);
+        assertFalse(queue.isWhitelisted(payer));
+    }
+
     function testRegisterTokenOnlyQueue() public {
         address predicted = predictReceivableTokenAddress(address(queue), 0);
         assertFalse(factory.isReceivableToken(predicted));

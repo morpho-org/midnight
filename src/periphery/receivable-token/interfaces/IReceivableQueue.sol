@@ -43,6 +43,7 @@ interface IReceivableQueue {
     function paid(address token) external view returns (uint256);
     function deficit() external view returns (uint256);
     function nextNonce() external view returns (uint256);
+    function multicall(bytes[] calldata calls) external;
     function setOwner(address newOwner) external;
     function setBeneficiary(address newBeneficiary) external;
     function whitelist(address account) external;

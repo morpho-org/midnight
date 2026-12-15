@@ -48,6 +48,21 @@ contract ReceivableQueue is IReceivableQueue {
         symbol = _symbol;
     }
 
+    /// MULTICALL ///
+
+    /// @dev Useful for EOAs to batch admin calls.
+    /// @dev Does not return anything, because accounts who would use the return data would be contracts, which can do the multicall themselves.
+    function multicall(bytes[] calldata calls) external {
+        for (uint256 i = 0; i < calls.length; i++) {
+            (bool success, bytes memory returnData) = address(this).delegatecall(calls[i]);
+            if (!success) {
+                assembly ("memory-safe") {
+                    revert(add(returnData, 0x20), mload(returnData))
+                }
+            }
+        }
+    }
+
     function setOwner(address newOwner) external {
         require(msg.sender == owner, NotOwner());
         owner = newOwner;
