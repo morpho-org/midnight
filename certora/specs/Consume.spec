@@ -16,16 +16,14 @@ methods {
     function isHealthy(Midnight.Market memory, bytes32, address) internal returns (bool) => NONDET;
     function settlementFee(bytes32, uint256) internal returns (uint256) => NONDET;
 
-    function TickLib.tickToPrice(uint256 tick) internal returns (uint256) => summaryTickToPrice(tick);
-
     // Assume that these functions don't revert, which is justified since this file doesn't look at reverting paths.
     function UtilsLib.mulDivDown(uint256 x, uint256 y, uint256 d) internal returns (uint256) => require_uint256(ghostMulDivDown(x, y, d));
     function UtilsLib.mulDivUp(uint256 x, uint256 y, uint256 d) internal returns (uint256) => require_uint256(ghostMulDivUp(x, y, d));
+    function TickLib.tickToPrice(uint256 tick) internal returns (uint256) => summaryTickToPrice(tick);
 }
 
 definition WAD() returns uint256 = 10 ^ 18;
 
-// Model tickToPrice as deterministic and non-reverting since this file doesn't look at reverting paths.
 persistent ghost summaryTickToPrice(uint256) returns uint256;
 
 //  Only setConsumed and take can modify the consumed mapping.
@@ -144,7 +142,7 @@ rule fullyConsumedUnitsOfferOnlyAllowsZeroUnitsAndAssets(env e, Midnight.Offer o
 
 // A fully-consumed offer in assets mode only allows takes that add zero assets to consumed.
 // The units taken must be worth less than one asset at the offer price, and worth zero for a sell offer.
-rule fullyConsumedAssetsOfferOnlyAllowsZeroRoundedAssets(env e, Midnight.Offer offer, bytes ratifierData, uint256 units, address taker, address receiver, address takerCallback, bytes takerCallbackData) {
+rule fullyConsumedAssetsOfferOnlyAllowsZeroAssetsAndRoundedUnits(env e, Midnight.Offer offer, bytes ratifierData, uint256 units, address taker, address receiver, address takerCallback, bytes takerCallbackData) {
     require offer.maxUnits == 0;
 
     uint256 consumedBefore = consumed(offer.maker, offer.group);
