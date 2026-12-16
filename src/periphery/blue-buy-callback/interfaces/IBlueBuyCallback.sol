@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Morpho Association
-pragma solidity >=0.5.0;
+pragma solidity >=0.8.0;
 
 import {IBuyCallback, IBuyerAssetsBound} from "../../../interfaces/ICallbacks.sol";
 import {Authorization, Signature} from "../../../../lib/morpho-blue/src/interfaces/IMorpho.sol";
