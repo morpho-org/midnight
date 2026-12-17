@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Morpho Association
 pragma solidity 0.8.34;
 
-import {IMorpho, MarketParams} from "../../../lib/morpho-blue/src/interfaces/IMorpho.sol";
+import {Id, IMorpho, MarketParams} from "../../../lib/morpho-blue/src/interfaces/IMorpho.sol";
 import {ORACLE_PRICE_SCALE} from "../../../lib/morpho-blue/src/libraries/ConstantsLib.sol";
 import {MarketParamsLib} from "../../../lib/morpho-blue/src/libraries/MarketParamsLib.sol";
 import {MorphoBalancesLib} from "../../../lib/morpho-blue/src/libraries/periphery/MorphoBalancesLib.sol";
@@ -94,7 +94,7 @@ contract BlueSwapBuyCallback is IBlueSwapBuyCallback {
             }
         }
         ERC20Lib.safeApprove(market.loanToken, MIDNIGHT, buyerAssets);
-        emit OnBuy(msg.sender, id, buyerAssets, sourceAssets, swapper);
+        emit OnBuy(Id.unwrap(marketParams.id()), id, buyerAssets, sourceAssets, swapper);
         return CALLBACK_SUCCESS;
     }
 
