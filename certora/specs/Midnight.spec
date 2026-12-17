@@ -27,8 +27,8 @@ methods {
     function UtilsLib.msb(uint128) internal returns (uint256) => NONDET;
     function UtilsLib.countBits(uint128) internal returns (uint256) => NONDET;
 
-    function UtilsLib.mulDivDown(uint256 x, uint256 y, uint256 d) internal returns (uint256) => summaryMulDiv(x, y, d);
-    function UtilsLib.mulDivUp(uint256 x, uint256 y, uint256 d) internal returns (uint256) => summaryMulDiv(x, y, d);
+    function UtilsLib.mulDivDown(uint256 x, uint256 y, uint256 d) internal returns (uint256) => summaryMulDivDown(x, y, d);
+    function UtilsLib.mulDivUp(uint256 x, uint256 y, uint256 d) internal returns (uint256) => summaryMulDivUp(x, y, d);
 }
 
 /// HELPERS
@@ -76,6 +76,18 @@ function summaryMulDiv(uint256 x, uint256 y, uint256 d) returns uint256 {
     require x == 0 => r == 0, "see mulDivZero";
     require d > 0 && y <= d => r <= x, "see mulDivArgumentLesserThanDenominator";
     require d > 0 && x <= d && y <= d => x - r <= d - y, "see mulDivResidualBound";
+    return r;
+}
+
+function summaryMulDivDown(uint256 x, uint256 y, uint256 d) returns uint256 {
+    uint256 r = summaryMulDiv(x, y, d);
+    require x > 0 && y < d => r < x, "see mulDivDownStrictUpperBound";
+    return r;
+}
+
+function summaryMulDivUp(uint256 x, uint256 y, uint256 d) returns uint256 {
+    uint256 r = summaryMulDiv(x, y, d);
+    require x < d && y < d => x - r < d - y, "see mulDivUpStrictResidualBound";
     return r;
 }
 
@@ -158,7 +170,7 @@ strong invariant maturityBoundedById(bytes32 id)
     tickSpacing(id) > 0 => maturityOfId[id] <= lastTimestamp + MAX_TTM();
 
 strong invariant pendingContinuousFeeBoundedByCredit(bytes32 id, address user)
-    pendingFee(id, user) <= credit(id, user)
+    pendingFee(id, user) == 0 || pendingFee(id, user) < credit(id, user)
     {
         preserved with (env e) {
             requireInvariant continuousFeeBounded(id);
