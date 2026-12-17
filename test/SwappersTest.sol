@@ -8,6 +8,7 @@ import {Offer} from "../src/interfaces/IMidnight.sol";
 import {CALLBACK_SUCCESS} from "../src/libraries/ConstantsLib.sol";
 import {BaseSwapper} from "../src/periphery/blue-swap-buy-callback/swappers/BaseSwapper.sol";
 import {CurveSwapper} from "../src/periphery/blue-swap-buy-callback/swappers/CurveSwapper.sol";
+import {ZeroExSwapper} from "../src/periphery/blue-swap-buy-callback/swappers/ZeroExSwapper.sol";
 import {
     UniswapV3Swapper,
     IUniswapV3SwapRouter
@@ -28,6 +29,13 @@ contract MockSwapVenue is Test {
         if (index == 1) return address(tokenIn);
         if (index == 2) return address(tokenOut);
         revert();
+    }
+
+    function sellEntireBalance() external {
+        uint256 amount = tokenIn.balanceOf(msg.sender);
+        assertEq(tokenIn.allowance(msg.sender, address(this)), amount);
+        tokenIn.transferFrom(msg.sender, address(this), amount);
+        tokenOut.transfer(msg.sender, amount * 1e12 + 1);
     }
 
     // Like 3pool, return no data. Deliberately ignore the floor to exercise the swapper's own check.
@@ -63,20 +71,41 @@ contract SwappersTest is BlueSwapBuyCallbackBase {
     }
 
     function testCurvePartialTakes() public {
-        checkTakes(new CurveSwapper(), abi.encode(address(venue), 1, 2, otherLender), 0);
+        checkTakes(new CurveSwapper(), abi.encode(address(venue), 1, 2, otherLender), 0, 7);
     }
 
     function testUniswapPartialTakes() public {
-        checkTakes(new UniswapV3Swapper(address(venue)), abi.encode(100, otherLender), 1);
+        checkTakes(new UniswapV3Swapper(address(venue)), abi.encode(100, otherLender), 1, 7);
     }
 
-    function checkTakes(BaseSwapper adapter, bytes memory route, uint256 refund) internal {
+    function testZeroExPartialTakes() public {
+        ZeroExSwapper adapter = new ZeroExSwapper(address(venue));
+        bytes memory payload = abi.encodePacked(venue.sellEntireBalance.selector, hex"01020304");
+        vm.expectCall(address(venue), payload, 2);
+        checkTakes(adapter, abi.encode(payload, otherLender), 0, 0);
+    }
+
+    function testZeroExShortfallRevertsSwap() public {
+        ZeroExSwapper adapter = new ZeroExSwapper(address(venue));
+        deal(address(tokenIn), address(adapter), 1e6);
+        deal(address(tokenOut), address(venue), 1e18 + 1);
+        deal(address(tokenOut), address(adapter), 1);
+        bytes memory route = abi.encode(abi.encodeCall(venue.sellEntireBalance, ()), otherLender);
+
+        vm.expectRevert(BaseSwapper.InsufficientOutput.selector);
+        adapter.onSwap(address(tokenIn), address(tokenOut), 1e6, 1e18 + 2, route);
+        assertEq(tokenIn.balanceOf(address(adapter)), 1e6);
+        assertEq(tokenOut.balanceOf(address(adapter)), 1);
+        assertEq(tokenIn.allowance(address(adapter), address(venue)), 0);
+    }
+
+    function checkTakes(BaseSwapper adapter, bytes memory route, uint256 refund, uint256 initialInput) internal {
         supply(1e6);
         collateralize(market, borrower, 1e18);
         (Offer memory offer, bytes memory proof) = signedOffer(1e18);
         offer.callbackData = abi.encode(abi.encode(params, price), abi.encode(adapter, route));
         deal(address(tokenOut), address(venue), 1e18 + 2);
-        deal(address(tokenIn), address(adapter), 7);
+        deal(address(tokenIn), address(adapter), initialInput);
         deal(address(tokenOut), address(adapter), 9);
 
         for (uint256 i; i < 2; i++) {
@@ -85,7 +114,7 @@ contract SwappersTest is BlueSwapBuyCallbackBase {
             (uint256 buyerAssets,) = midnight.take(offer, proof, units, borrower, borrower, address(0), hex"");
             assertEq(buyerAssets, units);
             assertEq(tokenIn.allowance(address(adapter), address(venue)), 0);
-            assertEq(tokenIn.balanceOf(address(adapter)), 7);
+            assertEq(tokenIn.balanceOf(address(adapter)), initialInput);
             assertEq(tokenOut.balanceOf(address(adapter)), 9);
             assertEq(tokenOut.balanceOf(address(callback)), 0);
             assertEq(tokenOut.balanceOf(otherLender), i + 1);
