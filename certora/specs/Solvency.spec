@@ -26,7 +26,7 @@ methods {
     function settlementFee(bytes32, uint256) internal returns (uint256) => NONDET;
 
     // Good ERC20 tokens transfer correctly: no fee taking from sender or receiver, no rebasing.
-    // Bad ERC20 tokens can do anything, including reentering Midnight and changing all balances, see CVL_transferFrom.
+    // Bad ERC20 tokens can do anything, including reentering Midnight and changing their balances in arbitrary ways, see CVL_transferFrom.
     function _.transfer(address a, uint256 v) external with(env e) => CVL_transferFrom(e, calledContract, e.msg.sender, a, v) expect(bool);
     function _.transferFrom(address src, address a, uint256 v) external with(env e) => CVL_transferFrom(e, calledContract, src, a, v) expect(bool);
 }
