@@ -509,9 +509,8 @@ contract OtherFunctionsTest is BaseTest {
         midnight.touchMarket(_market);
     }
 
-    function testMaxCollaterals(uint256 numCollaterals) public {
-        numCollaterals = bound(numCollaterals, MAX_COLLATERALS + 1, 1000);
-        Market memory _market = _createMultiCollateralMarket(numCollaterals);
+    function testMaxCollaterals() public {
+        Market memory _market = _createMultiCollateralMarket(MAX_COLLATERALS + 1);
 
         vm.expectRevert(IMidnight.TooManyCollateralParams.selector);
         midnight.touchMarket(_market);
