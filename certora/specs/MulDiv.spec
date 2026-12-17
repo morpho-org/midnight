@@ -120,6 +120,10 @@ rule mulDivArgumentLesserThanDenominator(uint256 a, uint256 b, uint256 d) {
     assert b <= d => mulDivUp(a, b, d) <= a;
 }
 
+rule mulDivDownStrictUpperBound(uint256 a, uint256 b, uint256 d) {
+    assert a > 0 && b < d => mulDivDown(a, b, d) < a;
+}
+
 // Identity (b = d = x): floor(a*x/x) = ceil(a*x/x) = a.
 rule mulDivIdentity(uint256 a, uint256 x) {
     assert x != 0 => mulDivDown(a, x, x) == a;
@@ -158,6 +162,10 @@ rule mulDivCeilLeOfMulGe(uint256 a, uint256 b, uint256 d, uint256 bound) {
 rule mulDivResidualBound(uint256 a, uint256 b, uint256 d) {
     assert a <= d && b <= d => a - mulDivDown(a, b, d) <= d - b;
     assert a <= d && b <= d => a - mulDivUp(a, b, d) <= d - b;
+}
+
+rule mulDivUpStrictResidualBound(uint256 a, uint256 b, uint256 d) {
+    assert a < d && b < d => a - mulDivUp(a, b, d) < d - b;
 }
 
 rule mathMulDivZero(mathint a, mathint b, mathint d) {
