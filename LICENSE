@@ -9,14 +9,14 @@ Parameters
 
 Licensor:             Morpho Association
 
-Licensed Work:        Morpho Midnight core contract (src/Midnight.sol)
+Licensed Work:        The files in this repository whose SPDX-License-Identifier
+                      is BUSL-1.1
                       The Licensed Work is (c) 2026 Morpho Association
 
-Additional Use Grant: Any uses listed and defined at
-                      morpho-midnight-license-grants.morpho.eth
+Additional Use Grant: None
 
-Change Date:          The earlier of 2030-05-01, or a date specified at
-                      morpho-midnight-license-date.morpho.eth.
+Change Date:          The fourth anniversary of the first publicly available
+                      distribution of a specific version of the Licensed Work
 
 Change License:       GNU General Public License v2.0 or later
 
