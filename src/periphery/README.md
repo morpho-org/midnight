@@ -28,6 +28,18 @@ The owner manages Blue permissions with `setAuthorization`; signature-based auth
 Skimming follows `BlueBuyCallback`.
 The factory uses owner and salt to deploy deterministically and records `callbackOf` and `isBlueSwapBuyCallback`.
 
+### Exact-input swappers
+
+Both swappers use the actual Blue withdrawal and required Midnight payment for each fill.
+The taker can reuse the same `swapData` across partial fills.
+
+- `UniswapV3Swapper` takes the original V3 SwapRouter address at deployment and `abi.encode(uint24 fee, address recipient)` as `swapData`. A single hop through a 1 bp pool uses fee `100`.
+- `CurveSwapper` takes `abi.encode(address pool, uint8 i, uint8 j, address recipient)`. It checks the direct coin indices with `coins(uint256)` and calls `exchange(int128,int128,uint256,uint256)`. For USDC to USDT on 3pool, use indices 1 and 2.
+
+The callback receives exactly `buyerAssets`. The recipient receives any extra output and unspent input.
+These swappers are permissionless. Fund them atomically through the callback, as anyone can spend tokens left on them.
+Takers should verify the pool or router and the recipient before submitting a take.
+
 ### `MakerCallbackDataRatifier`
 
 Wraps an existing ratifier so makers commit to maker data while takers choose execution data.

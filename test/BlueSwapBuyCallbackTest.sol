@@ -106,7 +106,7 @@ abstract contract BlueSwapBuyCallbackBase is BaseTest {
     MarketParams internal params;
     uint256 internal price = 1e48;
 
-    function setUp() public override {
+    function setUp() public virtual override {
         super.setUp();
         blue = IMorpho(deployCode("Morpho.sol", abi.encode(address(this))));
         blue.enableIrm(address(0));
