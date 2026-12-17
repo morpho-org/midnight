@@ -30,8 +30,7 @@ The factory uses owner and salt to deploy deterministically and records `callbac
 
 ### Exact-input swappers
 
-Both swappers use the actual Blue withdrawal and required Midnight payment for each fill.
-The taker can reuse the same `swapData` across partial fills.
+Swappers use the actual Blue withdrawal and required Midnight payment for each fill.
 
 - `UniswapV3Swapper` takes the original V3 SwapRouter address at deployment and `abi.encode(uint24 fee, address recipient)` as `swapData`. A single hop through a 1 bp pool uses fee `100`.
 - `CurveSwapper` takes `abi.encode(address pool, uint8 i, uint8 j, address recipient)`. It checks the direct coin indices with `coins(uint256)` and calls `exchange(int128,int128,uint256,uint256)`. For USDC to USDT on 3pool, use indices 1 and 2.
@@ -39,6 +38,27 @@ The taker can reuse the same `swapData` across partial fills.
 The callback receives exactly `buyerAssets`. The recipient receives any extra output and unspent input.
 These swappers are permissionless. Fund them atomically through the callback, as anyone can spend tokens left on them.
 Takers should verify the pool or router and the recipient before submitting a take.
+
+#### 0x AllowanceHolder
+
+Deploy `ZeroExSwapper` with the chain's 0x AllowanceHolder address.
+Request a [0x quote](https://docs.0x.org/api-reference/evm-ap-is/swap/allowanceholder-getquote) for the expected Blue withdrawal in base units:
+
+```sh
+curl -G https://api.0x.org/swap/allowance-holder/quote \
+  -H "0x-api-key: $ZERO_EX_API_KEY" -H "0x-version: v2" \
+  -d "chainId=$CHAIN_ID&sellToken=$TOKEN_IN&buyToken=$TOKEN_OUT" \
+  -d "taker=$SWAPPER&sellAmount=$AMOUNT_IN&sellEntireBalance=true&slippageBps=10000"
+```
+
+Check that `transaction.to` matches `ALLOWANCE_HOLDER`, `transaction.value` is zero and `minBuyAmount` is zero.
+The swapper must receive the bought tokens. Encode `swapData = abi.encode(bytes transactionData, address recipient)`
+using the unchanged bytes from `transaction.data` and the address that should receive surplus.
+
+[`sellEntireBalance`](https://docs.0x.org/evm/0x-swap-api/additional-topics/sell-entire-balance) lets 0x size the sale at execution. A fixed quote minimum could block a smaller fill,
+so `BaseSwapper` checks fresh output against the actual `buyerAssets`. This protects settlement only.
+The route may still revert if the fill differs from the quote or other input tokens are already on the swapper,
+since the allowance is capped at the current withdrawal.
 
 ### `MakerCallbackDataRatifier`
 
