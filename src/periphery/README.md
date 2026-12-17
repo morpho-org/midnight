@@ -42,7 +42,7 @@ Takers should verify the pool or router and the recipient before submitting a ta
 #### 0x AllowanceHolder
 
 Deploy `ZeroExSwapper` with the chain's 0x AllowanceHolder address.
-Request a [0x quote](https://docs.0x.org/evm/0x-swap-api/additional-topics/sell-entire-balance) for the expected Blue withdrawal in base units:
+Request a [0x quote](https://docs.0x.org/api-reference/evm-ap-is/swap/allowanceholder-getquote) for the expected Blue withdrawal in base units:
 
 ```sh
 curl -G https://api.0x.org/swap/allowance-holder/quote \
@@ -55,7 +55,7 @@ Check that `transaction.to` matches `ALLOWANCE_HOLDER`, `transaction.value` is z
 The swapper must receive the bought tokens. Encode `swapData = abi.encode(bytes transactionData, address recipient)`
 using the unchanged bytes from `transaction.data` and the address that should receive surplus.
 
-`sellEntireBalance` lets 0x size the sale at execution. A fixed quote minimum could block a smaller fill,
+[`sellEntireBalance`](https://docs.0x.org/evm/0x-swap-api/additional-topics/sell-entire-balance) lets 0x size the sale at execution. A fixed quote minimum could block a smaller fill,
 so `BaseSwapper` checks fresh output against the actual `buyerAssets`. This protects settlement only.
 The route may still revert if the fill differs from the quote or other input tokens are already on the swapper,
 since the allowance is capped at the current withdrawal.
