@@ -53,6 +53,8 @@ Healthy positions stay healthy, and liquidations only touch liquidatable positio
 - [`Liquidate.spec`](specs/Liquidate.spec) checks that `liquidate` can only act on a liquidatable position, leaves credit unchanged, and can only decrease the borrower's debt and the seized collateral.
 - [`LiquidationProfitability.spec`](specs/LiquidationProfitability.spec) shows that the liquidation is profitable.
 - [`LiquidationBoundedByLIF.spec`](specs/LiquidationBoundedByLIF.spec) checks the upper side: liquidation profit is bounded by `maxLif`.
+- [`ClzReverts.spec`](specs/ClzReverts.spec) checks that if CLZ always reverts, positions stay free of credit and debt under non-reentrant calls. A reentrant repayment during `take` can leave fully backed credit.
+  It also checks that authorized debt-free users can withdraw available collateral from a created market assuming the token transfer succeeds.
 - [`NoDebtWithoutCollateral.spec`](specs/NoDebtWithoutCollateral.spec) checks that a position with an empty collateral bitmap has no debt, unless it is under the transient liquidation lock, together with the lemmas that the lock is clear at every transaction boundary and left unchanged by external calls.
 - [`RealizableBadDebt.spec`](specs/RealizableBadDebt.spec) checks that no function other than `liquidate` can increase the realizable bad debt of a position that is not under the liquidation lock, and that `liquidate` decreases the market's total units by exactly the bad debt it realizes.
   It also checks that a healthy position has no realizable bad debt, independently of maturity.
