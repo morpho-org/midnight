@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Morpho Association
 
 using Utils as Utils;
+using Havoc as havocCallback;
 
 methods {
     function multicall(bytes[]) external => HAVOC_ALL DELETE;
@@ -13,8 +14,8 @@ methods {
     function TickLib.tickToPrice(uint256) internal returns (uint256) => NONDET;
     function UtilsLib.msb(uint128) internal returns (uint256) => revertOnClz();
 
-    // Assume the collateral transfer succeeds.
-    function SafeTransferLib.safeTransfer(address, address, uint256) internal => NONDET;
+    function _.havocAll() external => HAVOC_ALL;
+    function SafeTransferLib.safeTransfer(address, address, uint256) internal => successfulTransfer();
 }
 
 function summaryToId(Midnight.Market market) returns bytes32 {
@@ -29,14 +30,21 @@ function revertOnClz() returns uint256 {
     return 0;
 }
 
-// Assume no reentrancy. A seller callback could otherwise repay before take checks
-// health, leaving the buyer with credit backed by withdrawable units.
-weak invariant noCreditOrDebt(bytes32 id, address user)
-    currentContract.position[id][user].credit == 0 && currentContract.position[id][user].debt == 0 && !liquidationLocked(id, user)
+// Allow token reentrancy even when assuming the outbound transfer succeeds.
+function successfulTransfer() {
+    env e;
+    address token;
+    havocCallback.callHavoc@withrevert(e, token);
+    require !lastReverted;
+}
+
+// A take can create debt before its callbacks. Once unlocked, the seller must
+// pass isHealthy, which cannot succeed with debt when CLZ reverts.
+strong invariant lockedOrNoDebt(bytes32 id, address user)
+    liquidationLocked(id, user) || currentContract.position[id][user].debt == 0
     {
-        preserved take(Midnight.Offer offer, bytes ratifierData, uint256 units, address taker, address receiver, address takerCallback, bytes data) with (env e) {
-            // Even when tracking the buyer, the seller starts unlocked and has no credit to sell.
-            requireInvariant noCreditOrDebt(Utils.hashMarket(offer.market), offer.buy ? taker : offer.maker);
+        preserved onTransactionBoundary with (env e) {
+            require !liquidationLocked(id, user), "liquidationLockClearedAtBoundary in NoDebtWithoutCollateral.spec";
         }
     }
 
