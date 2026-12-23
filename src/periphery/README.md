@@ -33,6 +33,23 @@ The caller incentive is a percentage of the debt, is capped at 100% and increase
 The minimum rollable amount is the smallest debt a single roll can migrate, and is bypassed by a roll migrating the whole remaining Midnight debt, so a position can always be closed out. 
 A roll requires the borrower to have exactly one activated Midnight collateral, matching the collateral token of the configured Blue market.
 
+### `CollateralManager`
+
+Manages collateral tokens for which only an operator can settle positions.
+Borrowers own their Midnight position, so they can use bundles without changes.
+
+Each borrower has its own slot: a token, and an oracle for this token.
+The operator sets an issuance cap for each borrower, and the supply of its token can't exceed it.
+The token is minted to the borrower, and can then only be transferred to Midnight, the bundles and the manager.
+To exit, the borrower withdraws its collateral to the manager, and the operator releases it.
+Markets list the slots as collaterals, and use the manager as enter gate and liquidator gate.
+
+To settle a position, the operator freezes the borrower, and calls `settle` with the collateral to seize and the maximum debt to repay.
+It liquidates the position at the corresponding price, which realizes bad debt if the collateral doesn't cover the debt at this price, and burns the tokens.
+A frozen borrower can't increase its debt, and its tokens can only be transferred to the manager.
+
+The operator is trusted to choose the issuance caps and the settlement amounts honestly.
+
 ### `EcrecoverAuthorizer`
 
 Lets an address grant or revoke a Midnight authorization using an EIP-712 signature.
@@ -45,6 +62,17 @@ The authorizer must first authorize this contract on Midnight.
 An onchain mempool for Midnight.
 Its fallback publishes calldata in a `Data` event.
 Calldata is limited to 1,000,000 bytes.
+
+### `ManagedCollateral`
+
+Token of a slot.
+Only the manager can mint and burn it, and it decides who can receive it.
+
+### `ManagedOracle`
+
+Oracle of a slot.
+It returns the price of a base oracle, except during a settlement, where the manager sets the price.
+This price is in transient storage, so it can't outlive the transaction.
 
 ## Libraries
 
