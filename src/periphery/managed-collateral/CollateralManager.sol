@@ -46,7 +46,8 @@ import {ManagedOracle} from "./ManagedOracle.sol";
 ///
 /// LOCKS
 /// @dev Midnight decreases the collateral of a position before sending the tokens. So a transfer from Midnight is refused if a locked position has less collateral than its locked collateral, no matter who withdraws.
-/// @dev Transfers from Midnight read all the locked positions, so the operator should keep them few, and unlock them after the settlement.
+/// @dev What is left after a settlement stays locked. If all the collateral is seized, the position is unlocked.
+/// @dev Transfers from Midnight read all the locked positions, so too many of them would make all withdrawals and settlements run out of gas. The operator should keep them few, and unlock them when they are not needed anymore.
 ///
 /// SETTLEMENT AMOUNTS
 /// @dev A settlement seizes and burns seizedAssets tokens, and repays up to maxRepaid units of debt. The oracle price is set for the duration of the liquidation only, such that seizedAssets are worth maxRepaid (up to LIF).
@@ -154,9 +155,7 @@ contract CollateralManager is ICollateralManager {
         require(msg.sender == operator, OnlyOperator());
         uint256 index = lockIndex(id, borrower);
         require(index < lockedPositions.length, NotLocked());
-        lockedPositions[index] = lockedPositions[lockedPositions.length - 1];
-        lockedPositions.pop();
-        emit Unlock(id, borrower);
+        removeLock(index);
     }
 
     /// @dev Seizes and burns seizedAssets from the borrower's position, and repays up to maxRepaid units of its debt.
@@ -179,7 +178,10 @@ contract CollateralManager is ICollateralManager {
             settlementPrice(collateralParam, market.maturity, debt, collateral, seizedAssets, maxRepaid);
 
         uint256 index = lockIndex(id, borrower);
-        if (index < lockedPositions.length) lockedPositions[index].collateral = collateral - seizedAssets;
+        if (index < lockedPositions.length) {
+            if (seizedAssets == collateral) removeLock(index);
+            else lockedPositions[index].collateral = collateral - seizedAssets;
+        }
 
         SafeTransferLib.safeTransferFrom(market.loanToken, msg.sender, address(this), maxRepaid);
         SafeApproveLib.forceApproveMax(market.loanToken, MIDNIGHT);
@@ -234,6 +236,12 @@ contract CollateralManager is ICollateralManager {
             index < lockedPositions.length
                 && (lockedPositions[index].id != id || lockedPositions[index].borrower != borrower)
         ) index++;
+    }
+
+    function removeLock(uint256 index) internal {
+        emit Unlock(lockedPositions[index].id, lockedPositions[index].borrower);
+        lockedPositions[index] = lockedPositions[lockedPositions.length - 1];
+        lockedPositions.pop();
     }
 
     /// @dev Returns the oracle price and the liquidation mode with which liquidating seizedAssets repays min(maxRepaid, debt).

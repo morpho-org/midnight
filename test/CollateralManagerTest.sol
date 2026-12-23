@@ -622,6 +622,23 @@ contract CollateralManagerTest is BaseTest {
         assertFalse(manager.isBorrower(borrowers[unlocked]));
     }
 
+    function testSettleAllUnlocks(bool useMax) public {
+        openPosition(borrower, COLLATERAL, DEBT);
+        openPosition(otherBorrower, COLLATERAL, DEBT);
+        lock(borrower);
+        lock(otherBorrower);
+
+        deal(address(loanToken), operator, DEBT);
+        vm.expectEmit();
+        emit ICollateralManager.Unlock(id, borrower);
+        vm.prank(operator);
+        manager.settle(market, borrower, useMax ? type(uint256).max : COLLATERAL, DEBT);
+
+        assertNumberOfLocks(1);
+        assertLocked(0, id, otherBorrower, COLLATERAL);
+        assertFalse(manager.isBorrower(borrower));
+    }
+
     function testUnlockNotLocked() public {
         vm.prank(operator);
         vm.expectRevert(ICollateralManager.NotLocked.selector);
@@ -649,7 +666,7 @@ contract CollateralManagerTest is BaseTest {
         assertEq(token.totalSupply(), 0);
     }
 
-    /// @dev What is left after a settlement is still locked.
+    /// @dev What is left after a settlement is still locked, and the position is unlocked if nothing is left.
     function testLockAfterSettle(uint256 supplied, uint256 seizedAssets) public {
         supplied = bound(supplied, 0, COLLATERAL);
         seizedAssets = bound(seizedAssets, 1, COLLATERAL + supplied);
@@ -665,8 +682,9 @@ contract CollateralManagerTest is BaseTest {
 
         uint256 remaining = COLLATERAL + supplied - seizedAssets;
         assertLocked(0, id, otherBorrower, COLLATERAL);
-        assertLocked(1, id, borrower, remaining);
+        assertNumberOfLocks(remaining > 0 ? 2 : 1);
         if (remaining > 0) {
+            assertLocked(1, id, borrower, remaining);
             uint256 debt = midnight.debt(id, borrower);
             vm.startPrank(borrower);
             midnight.repay(market, debt, borrower, address(0), "");
