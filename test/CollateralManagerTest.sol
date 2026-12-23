@@ -131,9 +131,9 @@ contract CollateralManagerTest is BaseTest {
         id = toId(market);
     }
 
-    function issue(address _borrower, uint256 assets) internal {
+    function mint(address _borrower, uint256 assets) internal {
         vm.prank(operator);
-        manager.issue(_borrower, assets);
+        manager.mint(_borrower, assets);
     }
 
     function lenderOffer(Market memory _market, uint256 units) internal returns (Offer memory offer) {
@@ -149,7 +149,7 @@ contract CollateralManagerTest is BaseTest {
     }
 
     function openPosition(address _borrower, uint256 collateral, uint256 debt) internal {
-        issue(_borrower, collateral);
+        mint(_borrower, collateral);
         Offer memory offer = lenderOffer(market, debt);
         vm.prank(_borrower);
         bundle.supplyCollateralAndSell(offer, collateral, debt, _borrower);
@@ -162,7 +162,8 @@ contract CollateralManagerTest is BaseTest {
     }
 
     function settle(uint256 seizedAssets, uint256 maxRepaid) internal returns (uint256 repaidUnits, uint256 badDebt) {
-        uint256 issuedBefore = manager.issued();
+        uint256 supplyBefore = token.totalSupply();
+        uint256 returnedBefore = token.balanceOf(address(manager));
         uint256 collateralBefore = midnight.collateral(id, borrower, 0);
         deal(address(loanToken), operator, maxRepaid);
         vm.prank(operator);
@@ -171,7 +172,8 @@ contract CollateralManagerTest is BaseTest {
         if (seizedAssets == type(uint256).max) seizedAssets = collateralBefore;
         assertEq(loanToken.balanceOf(operator), maxRepaid - repaidUnits, "unused loan tokens");
         assertEq(loanToken.balanceOf(address(manager)), 0, "manager loan tokens");
-        assertEq(manager.issued(), issuedBefore - seizedAssets, "issued");
+        assertEq(token.totalSupply(), supplyBefore - seizedAssets, "supply");
+        assertEq(token.balanceOf(address(manager)), returnedBefore, "returned tokens");
         assertEq(midnight.collateral(id, borrower, 0), collateralBefore - seizedAssets, "collateral");
         assertEq(oracle.price(), oracle1.price(), "price is restored");
     }
@@ -193,8 +195,6 @@ contract CollateralManagerTest is BaseTest {
         address newToken = vm.computeCreateAddress(newAddress, 1);
         address newOracle = vm.computeCreateAddress(newAddress, 2);
         vm.expectEmit();
-        emit IManagedCollateral.Transfer(address(0), newAddress, type(uint128).max);
-        vm.expectEmit();
         emit ICollateralManager.Constructor(owner, operator, address(midnight), address(oracle1), newToken, newOracle);
         CollateralManager newManager =
             new CollateralManager(address(midnight), address(oracle1), "name", "symbol", 8, owner, operator);
@@ -204,14 +204,12 @@ contract CollateralManagerTest is BaseTest {
         assertEq(newManager.ORACLE(), newOracle);
         assertEq(newManager.owner(), owner);
         assertEq(newManager.operator(), operator);
-        assertEq(newManager.issued(), 0);
 
         assertEq(ManagedCollateral(newToken).MANAGER(), newAddress);
         assertEq(ManagedCollateral(newToken).name(), "name");
         assertEq(ManagedCollateral(newToken).symbol(), "symbol");
         assertEq(ManagedCollateral(newToken).decimals(), 8);
-        assertEq(ManagedCollateral(newToken).totalSupply(), type(uint128).max);
-        assertEq(ManagedCollateral(newToken).balanceOf(newAddress), type(uint128).max);
+        assertEq(ManagedCollateral(newToken).totalSupply(), 0);
 
         assertEq(IManagedOracle(newOracle).MANAGER(), newAddress);
         assertEq(IManagedOracle(newOracle).BASE_ORACLE(), address(oracle1));
@@ -236,7 +234,9 @@ contract CollateralManagerTest is BaseTest {
         vm.expectRevert(ICollateralManager.OnlyOperator.selector);
         manager.setIsBorrower(caller, true);
         vm.expectRevert(ICollateralManager.OnlyOperator.selector);
-        manager.issue(caller, 1);
+        manager.mint(caller, 1);
+        vm.expectRevert(ICollateralManager.OnlyOperator.selector);
+        manager.burn(0);
         vm.expectRevert(ICollateralManager.OnlyOperator.selector);
         manager.settle(market, borrower, 1, 1);
         vm.stopPrank();
@@ -270,21 +270,49 @@ contract CollateralManagerTest is BaseTest {
 
     // token.
 
-    function testIssue(address account, uint256 assets) public {
-        vm.assume(account != address(manager));
-        assets = bound(assets, 0, type(uint128).max);
+    function testMint(address account, uint256 assets) public {
         vm.expectEmit();
-        emit ICollateralManager.Issue(account, assets);
-        issue(account, assets);
+        emit ICollateralManager.Mint(account, assets);
+        vm.expectEmit();
+        emit IManagedCollateral.Transfer(address(0), account, assets);
+        mint(account, assets);
         assertEq(token.balanceOf(account), assets);
-        assertEq(manager.issued(), assets);
+        assertEq(token.totalSupply(), assets);
     }
 
-    function testIssueMoreThanSupply(uint256 assets) public {
-        assets = bound(assets, uint256(type(uint128).max) + 1, type(uint256).max);
+    /// @dev Only returned tokens can be burned.
+    function testBurn(uint256 minted, uint256 returned, uint256 burned) public {
+        returned = bound(returned, 0, minted);
+        burned = bound(burned, 0, minted);
+        mint(borrower, minted);
+        vm.prank(borrower);
+        assertTrue(token.transfer(address(manager), returned));
+
         vm.prank(operator);
-        vm.expectRevert(stdError.arithmeticError);
-        manager.issue(borrower, assets);
+        if (burned > returned) {
+            vm.expectRevert(stdError.arithmeticError);
+        } else {
+            vm.expectEmit();
+            emit ICollateralManager.Burn(burned);
+            vm.expectEmit();
+            emit IManagedCollateral.Transfer(address(manager), address(0), burned);
+        }
+        manager.burn(burned);
+
+        if (burned > returned) burned = 0;
+        assertEq(token.totalSupply(), minted - burned);
+        assertEq(token.balanceOf(address(manager)), returned - burned);
+        assertEq(token.balanceOf(borrower), minted - returned);
+    }
+
+    function testTokenOnlyManager(address caller) public {
+        vm.assume(caller != address(manager));
+        vm.startPrank(caller);
+        vm.expectRevert(IManagedCollateral.OnlyManager.selector);
+        token.mint(caller, 1);
+        vm.expectRevert(IManagedCollateral.OnlyManager.selector);
+        token.burn(0);
+        vm.stopPrank();
     }
 
     function testOracleOnlyManager(address caller) public {
@@ -297,7 +325,7 @@ contract CollateralManagerTest is BaseTest {
         vm.stopPrank();
     }
 
-    /// @dev Tokens only move from the manager, to the manager, and from accounts to bundles to Midnight and back.
+    /// @dev Tokens only move to the manager, and from accounts to bundles to Midnight and back.
     function testCanTransfer(address account, address otherAccount) public {
         address otherBundle = makeAddr("otherBundle");
         vm.assume(account != address(manager) && account != address(midnight));
@@ -307,14 +335,10 @@ contract CollateralManagerTest is BaseTest {
         vm.prank(owner);
         manager.setIsBundle(otherBundle, true);
 
-        address[4] memory froms = [address(manager), account, address(bundle), address(midnight)];
+        address[3] memory froms = [account, address(bundle), address(midnight)];
         address[5] memory tos = [address(manager), otherAccount, address(bundle), otherBundle, address(midnight)];
-        bool[5][4] memory allowed = [
-            [true, true, true, true, true],
-            [true, false, true, true, false],
-            [true, false, false, false, true],
-            [true, false, true, true, false]
-        ];
+        bool[5][3] memory allowed =
+            [[true, false, true, true, false], [true, false, false, false, true], [true, false, true, true, false]];
         for (uint256 i = 0; i < froms.length; i++) {
             for (uint256 j = 0; j < tos.length; j++) {
                 assertEq(manager.canTransfer(froms[i], tos[j]), allowed[i][j]);
@@ -324,7 +348,7 @@ contract CollateralManagerTest is BaseTest {
 
     function testTransfer(address to, uint256 assets) public {
         assets = bound(assets, 0, COLLATERAL);
-        issue(borrower, COLLATERAL);
+        mint(borrower, COLLATERAL);
         bool allowed = to == address(manager) || to == address(bundle);
         uint256 balanceBefore = token.balanceOf(to);
 
@@ -350,7 +374,7 @@ contract CollateralManagerTest is BaseTest {
 
     function testTransferMoreThanBalance(uint256 assets) public {
         assets = bound(assets, COLLATERAL + 1, type(uint256).max);
-        issue(borrower, COLLATERAL);
+        mint(borrower, COLLATERAL);
         vm.prank(borrower);
         vm.expectRevert(stdError.arithmeticError);
         // forge-lint: disable-next-line(erc20-unchecked-transfer)
@@ -359,7 +383,7 @@ contract CollateralManagerTest is BaseTest {
 
     function testTransferFrom(uint256 allowance, uint256 assets) public {
         assets = bound(assets, 0, COLLATERAL);
-        issue(borrower, COLLATERAL);
+        mint(borrower, COLLATERAL);
         vm.prank(borrower);
         vm.expectEmit();
         emit IManagedCollateral.Approval(borrower, address(this), allowance);
@@ -381,7 +405,7 @@ contract CollateralManagerTest is BaseTest {
 
     /// @dev Otherwise a borrower could supply its tokens on behalf of another one.
     function testCannotSupplyDirectly() public {
-        issue(borrower, COLLATERAL);
+        mint(borrower, COLLATERAL);
         vm.prank(otherBorrower);
         midnight.setIsAuthorized(borrower, true, otherBorrower);
         vm.startPrank(borrower);
@@ -401,17 +425,21 @@ contract CollateralManagerTest is BaseTest {
         midnight.withdrawCollateral(market, 0, 1, borrower, otherBorrower);
         midnight.withdrawCollateral(market, 0, 1, borrower, address(manager));
         vm.stopPrank();
-        assertEq(manager.issued(), COLLATERAL - 1);
+        assertEq(token.balanceOf(address(manager)), 1);
+        assertEq(token.totalSupply(), COLLATERAL);
     }
 
-    function testRepayAndReturn() public {
+    /// @dev Returned tokens are still counted in the supply until the operator burns them.
+    function testRepayReturnAndBurn() public {
         openPosition(borrower, COLLATERAL, DEBT);
-        assertEq(manager.issued(), COLLATERAL);
         vm.startPrank(borrower);
         midnight.repay(market, DEBT, borrower, address(0), "");
         midnight.withdrawCollateral(market, 0, COLLATERAL, borrower, address(manager));
         vm.stopPrank();
-        assertEq(manager.issued(), 0);
+        assertEq(token.totalSupply(), COLLATERAL);
+        vm.prank(operator);
+        manager.burn(COLLATERAL);
+        assertEq(token.totalSupply(), 0);
     }
 
     // gates.
@@ -466,7 +494,7 @@ contract CollateralManagerTest is BaseTest {
 
         vm.prank(borrower);
         midnight.withdrawCollateral(market, 0, COLLATERAL, borrower, address(manager));
-        assertEq(manager.issued(), 0);
+        assertEq(token.balanceOf(address(manager)), COLLATERAL);
     }
 
     // settlements: examples.
@@ -630,7 +658,7 @@ contract CollateralManagerTest is BaseTest {
         withdrawn = bound(withdrawn, 0, 1e8);
         supplied = bound(supplied, 0, COLLATERAL);
         openPosition(borrower, COLLATERAL, DEBT);
-        issue(borrower, COLLATERAL);
+        mint(borrower, COLLATERAL);
         removeBorrower(borrower);
         vm.startPrank(borrower);
         midnight.withdrawCollateral(market, 0, withdrawn, borrower, address(manager));
@@ -643,7 +671,8 @@ contract CollateralManagerTest is BaseTest {
         assertEq(badDebt, 20_000e6, "bad debt");
         assertEq(midnight.debt(id, borrower), 0, "debt");
         assertEq(midnight.collateral(id, borrower, 0), 0, "collateral");
-        assertEq(manager.issued(), COLLATERAL - supplied, "issued");
+        assertEq(token.balanceOf(address(manager)), withdrawn, "returned");
+        assertEq(token.totalSupply(), COLLATERAL - supplied + withdrawn, "supply");
     }
 
     function testSettleDoesNotAffectOthers() public {
@@ -655,7 +684,7 @@ contract CollateralManagerTest is BaseTest {
         assertEq(midnight.debt(id, otherBorrower), DEBT, "debt");
         assertEq(midnight.collateral(id, otherBorrower, 0), COLLATERAL, "collateral");
         assertTrue(midnight.isHealthy(market, id, otherBorrower), "healthy");
-        assertEq(manager.issued(), COLLATERAL, "issued");
+        assertEq(token.totalSupply(), COLLATERAL, "supply");
     }
 
     function testSettleInconsistentMarket() public {

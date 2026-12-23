@@ -12,6 +12,7 @@ interface ICollateralManager is IEnterGate, ILiquidatorGate {
     error OnlyOwner();
 
     /// EVENTS ///
+    event Burn(uint256 assets);
     event Constructor(
         address indexed owner,
         address indexed operator,
@@ -20,7 +21,7 @@ interface ICollateralManager is IEnterGate, ILiquidatorGate {
         address token,
         address oracle
     );
-    event Issue(address indexed borrower, uint256 assets);
+    event Mint(address indexed borrower, uint256 assets);
     event SetIsBorrower(address indexed account, bool newIsBorrower);
     event SetIsBundle(address indexed bundle, bool newIsBundle);
     event SetOperator(address indexed newOperator);
@@ -50,12 +51,12 @@ interface ICollateralManager is IEnterGate, ILiquidatorGate {
 
     /// OPERATOR FUNCTIONS ///
     function setIsBorrower(address account, bool newIsBorrower) external;
-    function issue(address borrower, uint256 assets) external;
+    function mint(address borrower, uint256 assets) external;
+    function burn(uint256 assets) external;
     function settle(Market calldata market, address borrower, uint256 seizedAssets, uint256 maxRepaid)
         external
         returns (uint256, uint256);
 
     /// VIEW FUNCTIONS ///
-    function issued() external view returns (uint256);
     function canTransfer(address from, address to) external view returns (bool);
 }

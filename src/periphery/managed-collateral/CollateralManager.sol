@@ -25,7 +25,8 @@ import {ManagedOracle} from "./ManagedOracle.sol";
 /// @dev Market creation is permissionless, so lenders should check this before lending.
 ///
 /// TOKEN
-/// @dev The tokens held by this contract are not issued. Issuing sends them to a borrower, and sending them back to this contract returns them.
+/// @dev The total supply should match the underlying collateral. The operator mints to a borrower when its underlying collateral comes in, and settlements burn the seized tokens.
+/// @dev Borrowers return their tokens by sending them to this contract. The operator burns them when the underlying collateral goes out.
 /// @dev Tokens can always be sent to this contract. Otherwise, borrowers can only send them to the bundles, the bundles to Midnight, and Midnight to the bundles, to move collateral between markets.
 /// @dev In particular:
 /// - Borrowers can't supply collateral to Midnight directly, because they could supply it on behalf of another borrower.
@@ -36,13 +37,13 @@ import {ManagedOracle} from "./ManagedOracle.sol";
 /// @dev To keep the tokens of a borrower in its own positions, a bundle should be allowed only if the collateral that it supplies:
 /// - Is supplied on behalf of its caller.
 /// - Comes from its caller or from the collateral of its caller, during the call. In particular, a bundle should never supply tokens that it already holds.
-/// @dev Tokens that a borrower sends to a bundle without using it are lost, and are still counted as issued.
+/// @dev Tokens that a borrower sends to a bundle without using it are lost, and can't be burned.
 ///
 /// SETTLEMENTS
 /// @dev Before preparing a settlement, the operator should call setIsBorrower with false, so that the debt can't increase anymore.
 /// @dev The borrower can still repay, supply collateral, and withdraw collateral if it stays healthy. So a settlement uses the position at the time of the settlement.
 /// @dev If the borrower repays all its debt, there is nothing left to settle.
-/// @dev A settlement seizes seizedAssets tokens, and repays up to maxRepaid units of debt. The oracle price is set for the duration of the liquidation only, such that seizedAssets are worth maxRepaid (up to LIF).
+/// @dev A settlement seizes and burns seizedAssets tokens, and repays up to maxRepaid units of debt. The oracle price is set for the duration of the liquidation only, such that seizedAssets are worth maxRepaid (up to LIF).
 /// @dev Bad debt is realized like in any liquidation on Midnight: it is the debt not covered by all the collateral of the position, valued at the settlement price. If all the collateral is seized, it is exactly the debt not covered by maxRepaid.
 /// @dev In particular, seizing a part of the collateral at a price at which the collateral doesn't cover the debt also realizes bad debt for the collateral that is not seized. It is not recovered if this collateral is later seized at a higher price.
 /// @dev Midnight can only liquidate unhealthy positions before maturity. This caps the units that a partial settlement can repay to roughly seizedAssets / collateral * debt / (LLTV * LIF).
@@ -50,7 +51,7 @@ import {ManagedOracle} from "./ManagedOracle.sol";
 ///
 /// ROLES
 /// @dev The owner can set the owner, the operator and the bundles.
-/// @dev The operator can set the borrowers, issue tokens and settle positions. It is trusted by lenders, notably to choose the issued amounts and the settlement amounts honestly: it can realize bad debt with a low maxRepaid.
+/// @dev The operator can set the borrowers, mint and burn tokens, and settle positions. It is trusted by lenders, notably to choose the minted amounts and the settlement amounts honestly: it can realize bad debt with a low maxRepaid.
 ///
 /// @dev Inherits the token safety requirements of Midnight (see Midnight.sol).
 contract CollateralManager is ICollateralManager {
@@ -114,13 +115,20 @@ contract CollateralManager is ICollateralManager {
         emit SetIsBorrower(account, newIsBorrower);
     }
 
-    function issue(address borrower, uint256 assets) external {
+    function mint(address borrower, uint256 assets) external {
         require(msg.sender == operator, OnlyOperator());
-        emit Issue(borrower, assets);
-        SafeTransferLib.safeTransfer(TOKEN, borrower, assets);
+        emit Mint(borrower, assets);
+        IManagedCollateral(TOKEN).mint(borrower, assets);
     }
 
-    /// @dev Seizes seizedAssets from the borrower's position, and repays up to maxRepaid units of its debt.
+    /// @dev Burns tokens held by this contract.
+    function burn(uint256 assets) external {
+        require(msg.sender == operator, OnlyOperator());
+        emit Burn(assets);
+        IManagedCollateral(TOKEN).burn(assets);
+    }
+
+    /// @dev Seizes and burns seizedAssets from the borrower's position, and repays up to maxRepaid units of its debt.
     /// @dev If seizedAssets is type(uint256).max, all the collateral is seized. Without it, the borrower could make a settlement of all its collateral revert, by withdrawing some just before.
     /// @dev Pulls maxRepaid loan tokens from the operator, and sends back what is not used to repay.
     /// @dev Returns the repaid units and the realized bad debt.
@@ -146,6 +154,7 @@ contract CollateralManager is ICollateralManager {
         (, uint256 repaidUnits) = IMidnight(MIDNIGHT)
             .liquidate(market, 0, seizedAssets, 0, borrower, postMaturityMode, address(this), address(0), "");
         IManagedOracle(ORACLE).endSettlement();
+        IManagedCollateral(TOKEN).burn(seizedAssets);
 
         uint256 badDebt = debt - repaidUnits - IMidnight(MIDNIGHT).debt(id, borrower);
         emit Settle(id, borrower, seizedAssets, maxRepaid, repaidUnits, badDebt);
@@ -157,14 +166,9 @@ contract CollateralManager is ICollateralManager {
 
     /// VIEW FUNCTIONS ///
 
-    /// @dev Returns the tokens that are not held by this contract.
-    function issued() external view returns (uint256) {
-        return IManagedCollateral(TOKEN).totalSupply() - IManagedCollateral(TOKEN).balanceOf(address(this));
-    }
-
     /// @dev See TOKEN section above.
     function canTransfer(address from, address to) external view returns (bool) {
-        if (from == address(this) || to == address(this)) return true;
+        if (to == address(this)) return true;
         if (isBundle[from]) return to == MIDNIGHT;
         return isBundle[to];
     }

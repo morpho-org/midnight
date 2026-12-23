@@ -6,7 +6,7 @@ import {ICollateralManager} from "./interfaces/ICollateralManager.sol";
 import {IManagedCollateral} from "./interfaces/IManagedCollateral.sol";
 
 /// @dev Collateral token shared by all the borrowers of a manager.
-/// @dev The whole supply is minted to the manager at deployment, and it can't be burned. The tokens held by the manager are not issued, see issued in CollateralManager.
+/// @dev Only the manager can mint, and it can only burn its own tokens.
 /// @dev The manager decides which transfers are allowed, see canTransfer in CollateralManager.
 contract ManagedCollateral is IManagedCollateral {
     address public immutable MANAGER;
@@ -14,6 +14,7 @@ contract ManagedCollateral is IManagedCollateral {
 
     string public name;
     string public symbol;
+    uint256 public totalSupply;
     mapping(address account => uint256) public balanceOf;
     mapping(address owner => mapping(address spender => uint256)) public allowance;
 
@@ -22,12 +23,20 @@ contract ManagedCollateral is IManagedCollateral {
         name = _name;
         symbol = _symbol;
         decimals = _decimals;
-        balanceOf[msg.sender] = type(uint128).max;
-        emit Transfer(address(0), msg.sender, type(uint128).max);
     }
 
-    function totalSupply() external pure returns (uint256) {
-        return type(uint128).max;
+    function mint(address to, uint256 value) external {
+        require(msg.sender == MANAGER, OnlyManager());
+        totalSupply += value;
+        balanceOf[to] += value;
+        emit Transfer(address(0), to, value);
+    }
+
+    function burn(uint256 value) external {
+        require(msg.sender == MANAGER, OnlyManager());
+        balanceOf[msg.sender] -= value;
+        totalSupply -= value;
+        emit Transfer(msg.sender, address(0), value);
     }
 
     function approve(address spender, uint256 value) external returns (bool) {

@@ -39,16 +39,16 @@ Manages a collateral token for which only an operator can settle positions.
 Borrowers own their Midnight position, so they can use bundles without changes.
 
 All the borrowers share the token.
-The manager holds the tokens that are not issued, and the operator issues them to borrowers.
+The operator mints it to borrowers, so that the total supply matches the underlying collateral.
 Borrowers can then only return them to the manager, or supply them as collateral on Midnight for themselves, through the allowed bundles.
-To exit, they withdraw their collateral to the manager.
+To exit, they withdraw their collateral to the manager, and the operator burns it.
 Markets use this token as their only collateral, and the manager as enter gate and liquidator gate.
 
 To settle a position, the operator first stops the borrower from increasing its debt.
 It then calls `settle` with the collateral to seize and the maximum debt to repay.
-This liquidates the position at the corresponding price, which realizes bad debt if the collateral doesn't cover the debt at this price.
+This liquidates the position at the corresponding price, which realizes bad debt if the collateral doesn't cover the debt at this price, and burns the seized tokens.
 
-The operator is trusted to choose the issued amounts and the settlement amounts honestly.
+The operator is trusted to choose the minted amounts and the settlement amounts honestly.
 
 ### `EcrecoverAuthorizer`
 
@@ -66,7 +66,7 @@ Calldata is limited to 1,000,000 bytes.
 ### `ManagedCollateral`
 
 Token of a `CollateralManager`, which decides which transfers are allowed.
-Its supply is fixed: it is minted to the manager at deployment, and can't be burned.
+Only the manager can mint it, and it can only burn its own tokens.
 
 ### `ManagedOracle`
 
