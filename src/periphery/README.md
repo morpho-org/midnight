@@ -44,7 +44,7 @@ Borrowers can then only return them to the manager, or supply them as collateral
 To exit, they withdraw their collateral to the manager, and the operator burns it.
 Markets use this token as their only collateral, and the manager as enter gate and liquidator gate.
 
-To settle a position, the operator first stops the borrower from increasing its debt.
+To settle a position, the operator first locks it: its debt can't increase, and its collateral can't be withdrawn anymore.
 It then calls `settle` with the collateral to seize and the maximum debt to repay.
 This liquidates the position at the corresponding price, which realizes bad debt if the collateral doesn't cover the debt at this price, and burns the seized tokens.
 

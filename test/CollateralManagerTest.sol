@@ -155,10 +155,27 @@ contract CollateralManagerTest is BaseTest {
         bundle.supplyCollateralAndSell(offer, collateral, debt, _borrower);
     }
 
-    /// @dev Stops the borrower from increasing its debt, like before a settlement.
     function removeBorrower(address account) internal {
         vm.prank(operator);
         manager.setIsBorrower(account, false);
+    }
+
+    function lock(address account) internal {
+        vm.prank(operator);
+        manager.lock(id, account);
+    }
+
+    function assertLocked(uint256 index, bytes32 lockedId, address account, uint256 collateral) internal view {
+        (bytes32 _id, address _borrower, uint256 _collateral) = manager.lockedPositions(index);
+        assertEq(_id, lockedId, "locked id");
+        assertEq(_borrower, account, "locked borrower");
+        assertEq(_collateral, collateral, "locked collateral");
+    }
+
+    function assertNumberOfLocks(uint256 number) internal {
+        if (number > 0) manager.lockedPositions(number - 1);
+        vm.expectRevert();
+        manager.lockedPositions(number);
     }
 
     function settle(uint256 seizedAssets, uint256 maxRepaid) internal returns (uint256 repaidUnits, uint256 badDebt) {
@@ -237,6 +254,10 @@ contract CollateralManagerTest is BaseTest {
         manager.mint(caller, 1);
         vm.expectRevert(ICollateralManager.OnlyOperator.selector);
         manager.burn(0);
+        vm.expectRevert(ICollateralManager.OnlyOperator.selector);
+        manager.lock(id, borrower);
+        vm.expectRevert(ICollateralManager.OnlyOperator.selector);
+        manager.unlock(id, borrower);
         vm.expectRevert(ICollateralManager.OnlyOperator.selector);
         manager.settle(market, borrower, 1, 1);
         vm.stopPrank();
@@ -480,21 +501,179 @@ contract CollateralManagerTest is BaseTest {
         assertEq(midnight.debt(id, borrower), DEBT / 2 + 1);
     }
 
-    /// @dev If the borrower repays everything, there is nothing to settle, and it can return its collateral.
-    function testRemovedBorrowerRepaysEverything() public {
+    // locks.
+
+    function testLock() public {
+        openPosition(borrower, COLLATERAL, DEBT / 2);
+        vm.expectEmit();
+        emit ICollateralManager.SetIsBorrower(borrower, false);
+        vm.expectEmit();
+        emit ICollateralManager.Lock(id, borrower, COLLATERAL);
+        lock(borrower);
+
+        assertNumberOfLocks(1);
+        assertLocked(0, id, borrower, COLLATERAL);
+        assertFalse(manager.isBorrower(borrower));
+        Offer memory offer = lenderOffer(market, 1);
+        vm.expectRevert(IMidnight.SellerGatedFromIncreasingDebt.selector);
+        take(1, borrower, offer);
+    }
+
+    /// @dev The collateral can't be withdrawn, no matter who withdraws, where to, and how much is repaid.
+    function testLockedCollateralCannotBeWithdrawn(uint256 repaid, uint256 withdrawn, bool byAuthorized, bool toManager)
+        public
+    {
+        repaid = bound(repaid, 0, DEBT);
+        address authorized = makeAddr("authorized");
         openPosition(borrower, COLLATERAL, DEBT);
-        removeBorrower(borrower);
+        vm.startPrank(borrower);
+        midnight.setIsAuthorized(authorized, true, borrower);
+        midnight.repay(market, repaid, borrower, address(0), "");
+        vm.stopPrank();
+        // Such that the position stays healthy.
+        uint256 minCollateral =
+            (DEBT - repaid).mulDivUp(WAD, MANAGED_LLTV).mulDivUp(ORACLE_PRICE_SCALE, oracle1.price());
+        withdrawn = bound(withdrawn, 1, COLLATERAL - minCollateral);
+        address receiver = toManager ? address(manager) : address(bundle);
+        lock(borrower);
+
+        vm.prank(byAuthorized ? authorized : borrower);
+        vm.expectRevert(IManagedCollateral.TransferNotAllowed.selector);
+        midnight.withdrawCollateral(market, 0, withdrawn, borrower, receiver);
+
+        vm.prank(operator);
+        manager.unlock(id, borrower);
+        vm.prank(byAuthorized ? authorized : borrower);
+        midnight.withdrawCollateral(market, 0, withdrawn, borrower, receiver);
+        assertEq(token.balanceOf(receiver), withdrawn);
+    }
+
+    /// @dev Collateral supplied after the lock can be withdrawn, until the position is locked again.
+    function testLockAgain(uint256 supplied) public {
+        supplied = bound(supplied, 1, MAX_AMOUNT);
+        openPosition(borrower, COLLATERAL, DEBT);
+        mint(borrower, 2 * supplied);
+        lock(borrower);
+
+        vm.startPrank(borrower);
+        bundle.supplyCollateral(market, supplied);
+        vm.expectRevert(IManagedCollateral.TransferNotAllowed.selector);
+        midnight.withdrawCollateral(market, 0, supplied + 1, borrower, address(manager));
+        midnight.withdrawCollateral(market, 0, supplied, borrower, address(manager));
+        bundle.supplyCollateral(market, supplied);
+        vm.stopPrank();
+
+        lock(borrower);
+        assertNumberOfLocks(1);
+        assertLocked(0, id, borrower, COLLATERAL + supplied);
+        vm.prank(borrower);
+        vm.expectRevert(IManagedCollateral.TransferNotAllowed.selector);
+        midnight.withdrawCollateral(market, 0, 1, borrower, address(manager));
+    }
+
+    function testLockDoesNotAffectOtherPositions() public {
+        openPosition(borrower, COLLATERAL, DEBT);
+        openPosition(otherBorrower, COLLATERAL, DEBT);
+        mint(borrower, COLLATERAL);
+        vm.prank(borrower);
+        bundle.supplyCollateral(nextMarket, COLLATERAL);
+        lock(borrower);
+
+        // The position of the same borrower on another market.
+        vm.prank(borrower);
+        midnight.withdrawCollateral(nextMarket, 0, COLLATERAL, borrower, address(manager));
+
+        // The position of another borrower.
+        Offer memory offer = lenderOffer(nextMarket, DEBT);
+        vm.startPrank(otherBorrower);
+        midnight.withdrawCollateral(market, 0, 1e8, otherBorrower, address(manager));
+        midnight.repay(market, DEBT, otherBorrower, address(0), "");
+        bundle.moveCollateralAndSell(market, offer, COLLATERAL - 1e8, DEBT);
+        vm.stopPrank();
+        assertEq(midnight.collateral(toId(nextMarket), otherBorrower, 0), COLLATERAL - 1e8);
+        assertEq(midnight.collateral(id, borrower, 0), COLLATERAL);
+    }
+
+    function testUnlock(uint256 unlocked) public {
+        unlocked = bound(unlocked, 0, 2);
+        openPosition(borrower, COLLATERAL, DEBT);
+        openPosition(otherBorrower, 2 * COLLATERAL, DEBT);
+        bytes32[3] memory ids = [id, id, toId(nextMarket)];
+        address[3] memory borrowers = [borrower, otherBorrower, borrower];
+        uint256[3] memory collaterals = [COLLATERAL, 2 * COLLATERAL, 0];
+        vm.startPrank(operator);
+        for (uint256 i = 0; i < 3; i++) {
+            manager.lock(ids[i], borrowers[i]);
+            assertLocked(i, ids[i], borrowers[i], collaterals[i]);
+        }
+
+        vm.expectEmit();
+        emit ICollateralManager.Unlock(ids[unlocked], borrowers[unlocked]);
+        manager.unlock(ids[unlocked], borrowers[unlocked]);
+        vm.expectRevert(ICollateralManager.NotLocked.selector);
+        manager.unlock(ids[unlocked], borrowers[unlocked]);
+        vm.stopPrank();
+
+        assertNumberOfLocks(2);
+        for (uint256 i = 0; i < 2; i++) {
+            uint256 expected = i == unlocked ? 2 : i;
+            assertLocked(i, ids[expected], borrowers[expected], collaterals[expected]);
+        }
+        assertFalse(manager.isBorrower(borrowers[unlocked]));
+    }
+
+    function testUnlockNotLocked() public {
+        vm.prank(operator);
+        vm.expectRevert(ICollateralManager.NotLocked.selector);
+        manager.unlock(id, borrower);
+    }
+
+    /// @dev If the borrower repays everything, there is nothing to settle, and its tokens are burned once it returned them.
+    function testLockedBorrowerRepaysEverything() public {
+        openPosition(borrower, COLLATERAL, DEBT);
+        lock(borrower);
         vm.prank(borrower);
         midnight.repay(market, DEBT, borrower, address(0), "");
 
         deal(address(loanToken), operator, DEBT);
-        vm.prank(operator);
+        vm.startPrank(operator);
         vm.expectRevert(IMidnight.NotBorrower.selector);
         manager.settle(market, borrower, COLLATERAL, DEBT);
+        manager.unlock(id, borrower);
+        vm.stopPrank();
 
         vm.prank(borrower);
         midnight.withdrawCollateral(market, 0, COLLATERAL, borrower, address(manager));
-        assertEq(token.balanceOf(address(manager)), COLLATERAL);
+        vm.prank(operator);
+        manager.burn(COLLATERAL);
+        assertEq(token.totalSupply(), 0);
+    }
+
+    /// @dev What is left after a settlement is still locked.
+    function testLockAfterSettle(uint256 supplied, uint256 seizedAssets) public {
+        supplied = bound(supplied, 0, COLLATERAL);
+        seizedAssets = bound(seizedAssets, 1, COLLATERAL + supplied);
+        openPosition(otherBorrower, COLLATERAL, DEBT);
+        lock(otherBorrower);
+        openPosition(borrower, COLLATERAL, DEBT);
+        lock(borrower);
+        mint(borrower, supplied);
+        vm.prank(borrower);
+        bundle.supplyCollateral(market, supplied);
+
+        settle(seizedAssets, seizedAssets * 80_000e6 / 1e8);
+
+        uint256 remaining = COLLATERAL + supplied - seizedAssets;
+        assertLocked(0, id, otherBorrower, COLLATERAL);
+        assertLocked(1, id, borrower, remaining);
+        if (remaining > 0) {
+            uint256 debt = midnight.debt(id, borrower);
+            vm.startPrank(borrower);
+            midnight.repay(market, debt, borrower, address(0), "");
+            vm.expectRevert(IManagedCollateral.TransferNotAllowed.selector);
+            midnight.withdrawCollateral(market, 0, 1, borrower, address(manager));
+            vm.stopPrank();
+        }
     }
 
     // settlements: examples.
@@ -503,7 +682,7 @@ contract CollateralManagerTest is BaseTest {
     function testSettleHealthyPartial() public {
         setLiquidationCursor(0);
         openPosition(borrower, COLLATERAL, DEBT);
-        removeBorrower(borrower);
+        lock(borrower);
         uint256 seizedAssets = 3.40659341e8;
         uint256 maxRepaid = seizedAssets * 78_000e6 / 1e8;
         (uint256 repaidUnits, uint256 badDebt) = settle(seizedAssets, maxRepaid);
@@ -520,7 +699,7 @@ contract CollateralManagerTest is BaseTest {
         openPosition(borrower, COLLATERAL, DEBT);
         setPrice(72_000);
         assertTrue(midnight.isHealthy(market, id, borrower));
-        removeBorrower(borrower);
+        lock(borrower);
         (uint256 repaidUnits, uint256 badDebt) = settle(COLLATERAL, 580_000e6);
 
         assertEq(repaidUnits, 580_000e6, "repaid units");
@@ -534,7 +713,7 @@ contract CollateralManagerTest is BaseTest {
 
     function testSettleEvent() public {
         openPosition(borrower, COLLATERAL, DEBT);
-        removeBorrower(borrower);
+        lock(borrower);
         deal(address(loanToken), operator, 580_000e6);
         vm.expectEmit(address(manager));
         emit ICollateralManager.Settle(id, borrower, COLLATERAL, 580_000e6, 580_000e6, 20_000e6);
@@ -557,7 +736,7 @@ contract CollateralManagerTest is BaseTest {
         (collateral, debt) = openFuzzedPosition(collateral, debt);
         maxRepaid = bound(maxRepaid, 0, 2 * debt);
         vm.warp(vm.getBlockTimestamp() + bound(elapsed, 0, 60 days));
-        removeBorrower(borrower);
+        lock(borrower);
 
         (uint256 repaidUnits, uint256 badDebt) = settle(useMax ? type(uint256).max : collateral, maxRepaid);
 
@@ -581,7 +760,7 @@ contract CollateralManagerTest is BaseTest {
         seizedAssets = bound(seizedAssets, 1, collateral - 1);
         // Above the price at which the collateral covers the debt.
         maxRepaid = bound(maxRepaid, debt.mulDivUp(seizedAssets, collateral) + 1, 2 * debt + 1);
-        removeBorrower(borrower);
+        lock(borrower);
 
         (uint256 repaidUnits, uint256 badDebt) = settle(seizedAssets, maxRepaid);
 
@@ -604,7 +783,7 @@ contract CollateralManagerTest is BaseTest {
         uint256 debtOfSeizedAssets = debt.mulDivDown(seizedAssets, collateral);
         vm.assume(debtOfSeizedAssets >= 10);
         maxRepaid = bound(maxRepaid, 0, debtOfSeizedAssets * 9 / 10);
-        removeBorrower(borrower);
+        lock(borrower);
 
         (uint256 repaidUnits, uint256 badDebt) = settle(seizedAssets, maxRepaid);
 
@@ -619,7 +798,7 @@ contract CollateralManagerTest is BaseTest {
     /// @dev 4 of the 10 tokens are seized at a price of 55,000, at which the position is worth 550,000: the bad debt is 50,000.
     function testSettlePartialWithBadDebtExample() public {
         openPosition(borrower, COLLATERAL, DEBT);
-        removeBorrower(borrower);
+        lock(borrower);
         (uint256 repaidUnits, uint256 badDebt) = settle(4e8, 220_000e6);
 
         assertEq(repaidUnits, 220_000e6, "repaid units");
@@ -643,7 +822,7 @@ contract CollateralManagerTest is BaseTest {
             maxRepaid, debt.mulDivUp(seizedAssets, collateral) + 1, 10 * debt.mulDivUp(seizedAssets, collateral) + 1
         );
         vm.warp(market.maturity + bound(elapsed, 1, 2 * TIME_TO_MAX_LIF));
-        removeBorrower(borrower);
+        lock(borrower);
 
         (uint256 repaidUnits, uint256 badDebt) = settle(seizedAssets, maxRepaid);
 
@@ -675,10 +854,18 @@ contract CollateralManagerTest is BaseTest {
         assertEq(token.totalSupply(), COLLATERAL - supplied + withdrawn, "supply");
     }
 
+    /// @dev The lock is not required.
+    function testSettleNotLocked() public {
+        openPosition(borrower, COLLATERAL, DEBT);
+        (uint256 repaidUnits,) = settle(4e8, 220_000e6);
+        assertEq(repaidUnits, 220_000e6);
+        assertNumberOfLocks(0);
+    }
+
     function testSettleDoesNotAffectOthers() public {
         openPosition(borrower, COLLATERAL, DEBT);
         openPosition(otherBorrower, COLLATERAL, DEBT);
-        removeBorrower(borrower);
+        lock(borrower);
         settle(COLLATERAL, 300_000e6);
 
         assertEq(midnight.debt(id, otherBorrower), DEBT, "debt");
