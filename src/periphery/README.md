@@ -33,6 +33,23 @@ The caller incentive is a percentage of the debt, is capped at 100% and increase
 The minimum rollable amount is the smallest debt a single roll can migrate, and is bypassed by a roll migrating the whole remaining Midnight debt, so a position can always be closed out. 
 A roll requires the borrower to have exactly one activated Midnight collateral, matching the collateral token of the configured Blue market.
 
+### `CollateralManager`
+
+Manages a collateral token for which only an operator can settle positions.
+Borrowers own their Midnight position, so they can use bundles without changes.
+
+All the borrowers share the token.
+The manager holds the tokens that are not issued, and the operator issues them to borrowers.
+Borrowers can then only return them to the manager, or supply them as collateral on Midnight for themselves, through the allowed bundles.
+To exit, they withdraw their collateral to the manager.
+Markets use this token as their only collateral, and the manager as enter gate and liquidator gate.
+
+To settle a position, the operator first stops the borrower from increasing its debt.
+It then calls `settle` with the collateral to seize and the maximum debt to repay.
+This liquidates the position at the corresponding price, which realizes bad debt if the collateral doesn't cover the debt at this price.
+
+The operator is trusted to choose the issued amounts and the settlement amounts honestly.
+
 ### `EcrecoverAuthorizer`
 
 Lets an address grant or revoke a Midnight authorization using an EIP-712 signature.
@@ -45,6 +62,17 @@ The authorizer must first authorize this contract on Midnight.
 An onchain mempool for Midnight.
 Its fallback publishes calldata in a `Data` event.
 Calldata is limited to 1,000,000 bytes.
+
+### `ManagedCollateral`
+
+Token of a `CollateralManager`, which decides which transfers are allowed.
+Its supply is fixed: it is minted to the manager at deployment, and can't be burned.
+
+### `ManagedOracle`
+
+Oracle of a `CollateralManager`.
+It returns the price of a base oracle, except during a settlement, where the manager sets the price.
+This price is in transient storage, so it can't outlive the transaction.
 
 ## Libraries
 
