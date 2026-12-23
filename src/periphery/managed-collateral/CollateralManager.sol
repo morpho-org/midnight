@@ -46,7 +46,8 @@ import {ManagedOracle} from "./ManagedOracle.sol";
 ///
 /// LOCKS
 /// @dev Midnight decreases the collateral of a position before sending the tokens. So a transfer from Midnight is refused if a locked position has less collateral than its locked collateral, no matter who withdraws.
-/// @dev What is left after a settlement stays locked. If all the collateral is seized, the position is unlocked.
+/// @dev Collateral supplied after the lock is not locked.
+/// @dev A settlement decreases the locked collateral by the seized assets, and unlocks the position if there is none left.
 /// @dev Transfers from Midnight read all the locked positions, so too many of them would make all withdrawals and settlements run out of gas. The operator should keep them few, and unlock them when they are not needed anymore.
 ///
 /// SETTLEMENT AMOUNTS
@@ -137,16 +138,14 @@ contract CollateralManager is ICollateralManager {
     }
 
     /// @dev Stops the borrower from increasing its debt on all markets, and locks the collateral of its position.
-    /// @dev Locking a position again updates its locked collateral.
     function lock(bytes32 id, address borrower) external {
         require(msg.sender == operator, OnlyOperator());
+        require(lockIndex(id, borrower) == lockedPositions.length, AlreadyLocked());
         isBorrower[borrower] = false;
         emit SetIsBorrower(borrower, false);
 
         uint256 collateral = IMidnight(MIDNIGHT).collateral(id, borrower, 0);
-        uint256 index = lockIndex(id, borrower);
-        if (index == lockedPositions.length) lockedPositions.push();
-        lockedPositions[index] = LockedPosition({id: id, borrower: borrower, collateral: collateral});
+        lockedPositions.push(LockedPosition({id: id, borrower: borrower, collateral: collateral}));
         emit Lock(id, borrower, collateral);
     }
 
@@ -179,8 +178,8 @@ contract CollateralManager is ICollateralManager {
 
         uint256 index = lockIndex(id, borrower);
         if (index < lockedPositions.length) {
-            if (seizedAssets == collateral) removeLock(index);
-            else lockedPositions[index].collateral = collateral - seizedAssets;
+            if (seizedAssets >= lockedPositions[index].collateral) removeLock(index);
+            else lockedPositions[index].collateral -= seizedAssets;
         }
 
         SafeTransferLib.safeTransferFrom(market.loanToken, msg.sender, address(this), maxRepaid);

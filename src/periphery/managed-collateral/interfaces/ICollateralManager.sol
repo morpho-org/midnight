@@ -13,6 +13,7 @@ struct LockedPosition {
 
 interface ICollateralManager is IEnterGate, ILiquidatorGate {
     /// ERRORS ///
+    error AlreadyLocked();
     error InconsistentMarket();
     error NotLocked();
     error OnlyOperator();

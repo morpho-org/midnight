@@ -548,11 +548,10 @@ contract CollateralManagerTest is BaseTest {
         assertEq(token.balanceOf(receiver), withdrawn);
     }
 
-    /// @dev Collateral supplied after the lock can be withdrawn, until the position is locked again.
-    function testLockAgain(uint256 supplied) public {
+    function testCollateralSuppliedAfterLockIsNotLocked(uint256 supplied) public {
         supplied = bound(supplied, 1, MAX_AMOUNT);
         openPosition(borrower, COLLATERAL, DEBT);
-        mint(borrower, 2 * supplied);
+        mint(borrower, supplied);
         lock(borrower);
 
         vm.startPrank(borrower);
@@ -560,15 +559,21 @@ contract CollateralManagerTest is BaseTest {
         vm.expectRevert(IManagedCollateral.TransferNotAllowed.selector);
         midnight.withdrawCollateral(market, 0, supplied + 1, borrower, address(manager));
         midnight.withdrawCollateral(market, 0, supplied, borrower, address(manager));
-        bundle.supplyCollateral(market, supplied);
         vm.stopPrank();
+        assertLocked(0, id, borrower, COLLATERAL);
+    }
 
+    function testAlreadyLocked() public {
+        openPosition(borrower, COLLATERAL, DEBT);
         lock(borrower);
-        assertNumberOfLocks(1);
-        assertLocked(0, id, borrower, COLLATERAL + supplied);
-        vm.prank(borrower);
-        vm.expectRevert(IManagedCollateral.TransferNotAllowed.selector);
-        midnight.withdrawCollateral(market, 0, 1, borrower, address(manager));
+        vm.startPrank(operator);
+        vm.expectRevert(ICollateralManager.AlreadyLocked.selector);
+        manager.lock(id, borrower);
+        manager.lock(toId(nextMarket), borrower);
+        manager.unlock(id, borrower);
+        manager.lock(id, borrower);
+        vm.stopPrank();
+        assertNumberOfLocks(2);
     }
 
     function testLockDoesNotAffectOtherPositions() public {
@@ -666,7 +671,7 @@ contract CollateralManagerTest is BaseTest {
         assertEq(token.totalSupply(), 0);
     }
 
-    /// @dev What is left after a settlement is still locked, and the position is unlocked if nothing is left.
+    /// @dev Settlements decrease the locked collateral, and what was supplied after the lock is still not locked.
     function testLockAfterSettle(uint256 supplied, uint256 seizedAssets) public {
         supplied = bound(supplied, 0, COLLATERAL);
         seizedAssets = bound(seizedAssets, 1, COLLATERAL + supplied);
@@ -680,18 +685,22 @@ contract CollateralManagerTest is BaseTest {
 
         settle(seizedAssets, seizedAssets * 80_000e6 / 1e8);
 
-        uint256 remaining = COLLATERAL + supplied - seizedAssets;
+        uint256 locked = COLLATERAL.zeroFloorSub(seizedAssets);
+        uint256 withdrawable = COLLATERAL + supplied - seizedAssets - locked;
         assertLocked(0, id, otherBorrower, COLLATERAL);
-        assertNumberOfLocks(remaining > 0 ? 2 : 1);
-        if (remaining > 0) {
-            assertLocked(1, id, borrower, remaining);
-            uint256 debt = midnight.debt(id, borrower);
-            vm.startPrank(borrower);
-            midnight.repay(market, debt, borrower, address(0), "");
+        assertNumberOfLocks(locked > 0 ? 2 : 1);
+        if (locked > 0) assertLocked(1, id, borrower, locked);
+
+        uint256 debt = midnight.debt(id, borrower);
+        vm.startPrank(borrower);
+        midnight.repay(market, debt, borrower, address(0), "");
+        midnight.withdrawCollateral(market, 0, withdrawable, borrower, address(manager));
+        if (locked > 0) {
             vm.expectRevert(IManagedCollateral.TransferNotAllowed.selector);
             midnight.withdrawCollateral(market, 0, 1, borrower, address(manager));
-            vm.stopPrank();
         }
+        vm.stopPrank();
+        assertEq(midnight.collateral(id, borrower, 0), locked);
     }
 
     // settlements: examples.
